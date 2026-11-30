@@ -11,6 +11,7 @@ import java.util.UUID;
 @Builder
 public class ChangeOrderResponse {
     private UUID id;
+    private UUID projectId;
     private String code;
     private ChangeOrderStatus status;
     private String description;

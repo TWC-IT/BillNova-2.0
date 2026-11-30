@@ -21,6 +21,7 @@ import com.thewizecompany.billnova.responses.PageResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -105,6 +106,7 @@ public class InvoiceService {
         projectRepository.save(project);
 
         return InvoiceResponse.builder()
+                .id(saved.getId())
                 .invoiceDate(saved.getInvoiceDate())
                 .invoiceNumber(saved.getCode())
                 .amount(saved.getAmount())
@@ -120,6 +122,7 @@ public class InvoiceService {
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice not found with id: ", invoiceId.toString()));
 
         return InvoiceResponse.builder()
+                .id(invoice.getId())
                 .invoiceDate(invoice.getInvoiceDate())
                 .invoiceNumber(invoice.getCode())
                 .amount(invoice.getAmount())
@@ -133,18 +136,38 @@ public class InvoiceService {
     public PageResponse<InvoiceResponse> getAll(
             String search, String status, UUID clientId, UUID projectId, Pageable pageable
     ){
-        Page<Invoice> page = invoiceRepository.getAll(search, status, clientId != null ? clientId.toString() : null,
-                projectId != null ? projectId.toString() : null, pageable);
+        Page<Invoice> page = invoiceRepository.getAll(
+                search,
+                status,
+                clientId != null ? clientId.toString() : null,
+                projectId != null ? projectId.toString() : null,
+                PageRequest.of(pageable.getPageNumber(), pageable.getPageSize())
+        );
 
         return PageResponse.from(
-                page.map(invoice -> InvoiceResponse.builder()
-                        .invoiceDate(invoice.getInvoiceDate())
-                        .invoiceNumber(invoice.getCode())
-                        .amount(invoice.getAmount())
-                        .invoiceType(invoice.getInvoiceType())
-                        .status(invoice.getStatus())
-                        .projectId(invoice.getProjectId())
-                        .build())
+                page.map(invoice -> {
+                    String projectName = projectRepository
+                            .findByIdAndIsDeletedFalse(invoice.getProjectId())
+                            .map(Project::getName)
+                            .orElse("Unnamed Project");
+
+                    String clientName = clientRepository
+                            .findByIdAndIsDeletedFalse(invoice.getClientId())
+                            .map(Clients::getName)
+                            .orElse("-");
+
+                    return InvoiceResponse.builder()
+                            .id(invoice.getId())
+                            .invoiceDate(invoice.getInvoiceDate())
+                            .invoiceNumber(invoice.getCode())
+                            .amount(invoice.getAmount())
+                            .invoiceType(invoice.getInvoiceType())
+                            .status(invoice.getStatus())
+                            .projectId(invoice.getProjectId())
+                            .projectName(projectName)
+                            .clientName(clientName)
+                            .build();
+                })
         );
     }
 
@@ -208,6 +231,7 @@ public class InvoiceService {
         log.info("Invoice {} updated and saved as Draft", invoice.getCode());
 
         return InvoiceResponse.builder()
+                .id(invoice.getId())
                 .invoiceDate(invoice.getInvoiceDate())
                 .invoiceNumber(invoice.getCode())
                 .amount(invoice.getAmount())
@@ -249,6 +273,7 @@ public class InvoiceService {
         invoiceRepository.save(invoice);
         log.info("Invoice {} marked lost", invoice.getCode());
         return InvoiceResponse.builder()
+                .id(invoice.getId())
                 .invoiceDate(invoice.getInvoiceDate())
                 .invoiceNumber(invoice.getCode())
                 .amount(invoice.getAmount())

@@ -15,6 +15,7 @@ import com.thewizecompany.billnova.repository.ClientContactRepository;
 import com.thewizecompany.billnova.repository.ClientRepository;
 import com.thewizecompany.billnova.repository.ProjectRepository;
 import com.thewizecompany.billnova.responses.PageResponse;
+import com.thewizecompany.billnova.repository.InvoiceRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -36,6 +37,7 @@ public class ProjectService {
     private final ClientRepository clientRepository;
     private final ClientContactRepository clientContactRepository;
     private final SequenceService sequenceService;
+    private final InvoiceRepository invoiceRepository;
 
     @Transactional
     public ProjectResponse createProject(CreateProjectRequest request) {
@@ -57,12 +59,14 @@ public class ProjectService {
                 .status(request.isSaveAsDraft() ? ProjectStatus.DRAFT:ProjectStatus.ONGOING)
                 .location(request.getLocation() != null ? request.getLocation().trim().toLowerCase() : null)
                 .contractAmount(request.getContractAmount())
+                .totalAmount(request.getContractAmount())
                 .clientId(request.getClientId())
                 .clientContactId(request.getClientContactId())
                 .build();
         projectRepository.save(project);
 
         return ProjectResponse.builder()
+                .id(project.getId())
                 .code(projectCode)
                 .name(project.getName())
                 .status(project.getStatus())
@@ -123,6 +127,7 @@ public class ProjectService {
                 .orElseThrow(() -> new ResourceNotFoundException("Client Contact not found with id: ", client.getId().toString()));
 
         return ProjectResponse.builder()
+                .id(project.getId())
                 .code(project.getCode())
                 .name(project.getName())
                 .status(project.getStatus())
@@ -141,6 +146,7 @@ public class ProjectService {
         Page<Project> page = projectRepository.findAllByIsDeletedFalse(pageable);
         return PageResponse.from(
                 page.map(project -> ProjectResponse.builder()
+                        .id(project.getId())
                         .code(project.getCode())
                         .name(project.getName())
                         .status(project.getStatus())
@@ -149,6 +155,7 @@ public class ProjectService {
                         .invoicedAmount(project.getInvoicedAmount())
                         .totalAmount(project.getTotalAmount())
                         .amountReceived(project.getAmountReceived())
+                        .pendingPaymentAmount(invoiceRepository.getPendingAmountByProjectId(project.getId()))
                         .build())
         );
     }
@@ -197,5 +204,54 @@ public class ProjectService {
                 SequenceType.PROJECT, year
         );
         return String.format("J-TWC-%d-%03d", year, sequence);
+    }
+
+    @Transactional(readOnly = true)
+    public ProjectResponse getProjectDetails(UUID projectId) {
+
+        Project project = projectRepository
+                .findByIdAndIsDeletedFalse(projectId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Project not found with id: ",
+                                projectId.toString()
+                        )
+                );
+
+        Clients client = clientRepository
+                .findByIdAndIsDeletedFalse(project.getClientId())
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Client not found with id: ",
+                                project.getClientId().toString()
+                        )
+                );
+
+        ClientContact contact = clientContactRepository
+                .findByIdAndIsDeletedFalse(project.getClientContactId())
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Client Contact not found with id: ",
+                                project.getClientContactId().toString()
+                        )
+                );
+
+        return ProjectResponse.builder()
+                .id(project.getId())
+                .code(project.getCode())
+                .name(project.getName())
+                .location(project.getLocation())
+                .status(project.getStatus())
+                .contractAmount(project.getContractAmount())
+                .invoicedAmount(project.getInvoicedAmount())
+                .totalAmount(project.getTotalAmount())
+                .amountReceived(project.getAmountReceived())
+                .pendingPaymentAmount(
+                        invoiceRepository.getPendingAmountByProjectId(projectId)
+                )
+                .client(client.getName())
+                .clientContact(contact.getName())
+                .clientContactEmail(contact.getEmail())
+                .build();
     }
 }

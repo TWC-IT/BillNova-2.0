@@ -104,6 +104,7 @@ public class Invoice extends BaseEntity {
     @Enumerated(EnumType.STRING)
     private InvoiceStatus status;
 
+    @Builder.Default
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<PaymentAllocation> allocations = new ArrayList<>();
 

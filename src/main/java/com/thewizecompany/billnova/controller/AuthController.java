@@ -160,7 +160,7 @@ public class AuthController {
                 .httpOnly(true)
                 .secure(isProductionEnvironment)
                 .sameSite("Lax")
-                .path("/api/v1/auth")
+                .path(REFRESH_COOKIE_PATH)
                 .maxAge(Duration.ofMillis(
                         appProperties.getSecurity()
                                 .getJwt()

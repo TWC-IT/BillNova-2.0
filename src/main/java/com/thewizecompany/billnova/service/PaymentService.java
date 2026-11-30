@@ -41,6 +41,7 @@ public class PaymentService {
                 .amount(request.getAmount())
                 .metaData(request.getMetaData().isBlank() ? null : request.getMetaData().toLowerCase(Locale.ROOT).trim())
                 .build();
+        payment = paymentRepository.save(payment);
 
         BigDecimal totalAllocated = BigDecimal.ZERO;
 
@@ -71,8 +72,6 @@ public class PaymentService {
         if (totalAllocated.compareTo(payment.getAmount()) > 0){
             throw new IllegalArgumentException("Total Allocated amount exceeds payment");
         }
-
-        paymentRepository.save(payment);
 
         return PaymentResponse.builder()
                 .id(payment.getId())

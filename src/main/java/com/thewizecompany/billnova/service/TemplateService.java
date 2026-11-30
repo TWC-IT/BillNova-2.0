@@ -28,6 +28,9 @@ public class TemplateService {
         if (templateRepository.existsByIsDeletedFalseAndNameIgnoreCase(request.getTemplateName())){
             throw new DuplicateResourceException("Template already exists");
         }
+        if(request.isSetAsDefault()){
+            templateRepository.demoteCurrentDefault();
+        }
         Template template = Template.builder()
                 .name(request.getTemplateName().trim().toLowerCase(Locale.ROOT))
                 .content(request.getContent())

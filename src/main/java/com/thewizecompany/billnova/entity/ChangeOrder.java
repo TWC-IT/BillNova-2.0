@@ -54,12 +54,14 @@ public class ChangeOrder extends BaseEntity {
             name = "invoiced_amount",
             nullable = false
     )
-    private BigDecimal invoicedAmount;
+    @Builder.Default
+    private BigDecimal invoicedAmount = BigDecimal.ZERO;
     @Column(
             name = "received_amount",
             nullable = false
     )
-    private BigDecimal receivedAmount;
+    @Builder.Default
+    private BigDecimal receivedAmount = BigDecimal.ZERO;
     @Column(
             name = "status",
             nullable = false

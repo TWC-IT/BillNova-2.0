@@ -18,7 +18,7 @@ import java.util.UUID;
 @RequestMapping("/api/v2/templates")
 @RequiredArgsConstructor
 public class TemplateController {
-    private TemplateService templateService;
+    private final TemplateService templateService;
 
     @PostMapping
     public ResponseEntity<ApiResponse<TemplateResponse>> create(

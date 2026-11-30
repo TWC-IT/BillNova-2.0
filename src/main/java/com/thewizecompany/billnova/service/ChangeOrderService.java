@@ -107,6 +107,7 @@ public class ChangeOrderService {
             return PageResponse.from(
                     page.map(changeOrder -> ChangeOrderResponse.builder()
                             .id(changeOrder.getId())
+                            .projectId((changeOrder.getProjectId()))
                             .code(changeOrder.getCode())
                             .status(changeOrder.getStatus())
                             .description(changeOrder.getMetaData())
