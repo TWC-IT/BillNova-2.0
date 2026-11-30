@@ -50,7 +50,10 @@ public class ChangeOrderService {
                 .metaData(request.getDescription().trim().toLowerCase(Locale.ROOT))
                 .build();
         changeOrderRepository.save(changeOrder);
-        project.setTotalAmount(project.getTotalAmount().add(changeOrder.getAmount()));
+        if (!changeOrder.getStatus().equals(ChangeOrderStatus.DRAFT)) {
+            project.setTotalAmount(project.getTotalAmount().add(changeOrder.getAmount()));
+        }
+
         projectRepository.save(project);
 
         return ChangeOrderResponse.builder()

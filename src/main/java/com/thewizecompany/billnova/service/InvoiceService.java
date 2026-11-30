@@ -7,10 +7,7 @@ import com.thewizecompany.billnova.entity.ChangeOrder;
 import com.thewizecompany.billnova.entity.Clients;
 import com.thewizecompany.billnova.entity.Invoice;
 import com.thewizecompany.billnova.entity.Project;
-import com.thewizecompany.billnova.enums.BillingStatus;
-import com.thewizecompany.billnova.enums.InvoiceStatus;
-import com.thewizecompany.billnova.enums.InvoiceType;
-import com.thewizecompany.billnova.enums.SequenceType;
+import com.thewizecompany.billnova.enums.*;
 import com.thewizecompany.billnova.exception.BusinessException;
 import com.thewizecompany.billnova.exception.ResourceNotFoundException;
 import com.thewizecompany.billnova.repository.ChangeOrderRepository;
@@ -62,6 +59,9 @@ public class InvoiceService {
             if (!request.getProjectId().equals(cor.getProjectId())){
                 throw new BusinessException("Change order does not belong to the same project");
             }
+            if (cor.getStatus().equals(ChangeOrderStatus.DRAFT)){
+                throw new BusinessException("Cannot invoice for draft change orders");
+            }
         }
         // Extracting target amount
         BigDecimal targetAmount = extractTargetAmount(project, cor, request.getInvoiceType());
@@ -102,7 +102,7 @@ public class InvoiceService {
 
         Invoice saved = invoiceRepository.save(invoice);
 
-        project.setInvoicedAmount(newTotalInvoiced);
+        project.setInvoicedAmount(project.getInvoicedAmount().add(finalAmount));
         projectRepository.save(project);
 
         return InvoiceResponse.builder()
