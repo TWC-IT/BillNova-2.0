@@ -107,4 +107,15 @@ public class ProjectController {
                 ApiResponse.ok("Project Marked Lost")
         );
     }
+
+    @GetMapping("/{id}/details")
+    public ResponseEntity<ApiResponse<ProjectResponse>> getProjectDetails(
+            @PathVariable UUID id
+    ) {
+        return ResponseEntity.ok(
+                ApiResponse.ok(
+                        projectService.getProjectDetails(id)
+                )
+        );
+    }
 }

@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.math.BigDecimal;
 
 @Repository
 public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
@@ -56,4 +57,31 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
             @Param("projectId") String projectId,
             Pageable pageable
     );
+    @Query(value = """
+    SELECT COALESCE(SUM(amount - amount_paid), 0)
+    FROM invoices
+    WHERE is_deleted = FALSE
+    AND status IN ('ISSUED', 'PARTIALLY_PAID')
+    """, nativeQuery = true)
+    BigDecimal getTotalPendingPaymentAmount();
+
+    @Query(value = """
+    SELECT COALESCE(SUM(amount), 0)
+    FROM invoices
+    WHERE is_deleted = FALSE
+    AND status IN ('ISSUED', 'PARTIALLY_PAID', 'PAID')
+    """, nativeQuery = true)
+    BigDecimal getTotalInvoicedAmount();
+
+    @Query(value = """
+    SELECT COALESCE(SUM(i.amount - i.amount_paid), 0)
+    FROM invoices i
+    WHERE i.project_id = :projectId
+    AND i.is_deleted = FALSE
+    AND i.status IN ('ISSUED', 'PARTIALLY_PAID')
+    """, nativeQuery = true)
+    BigDecimal getPendingAmountByProjectId(
+            @Param("projectId") UUID projectId
+    );
 }
+

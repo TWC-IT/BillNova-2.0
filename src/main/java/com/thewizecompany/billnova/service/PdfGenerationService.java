@@ -7,6 +7,7 @@ import com.thewizecompany.billnova.entity.Template;
 import com.thewizecompany.billnova.exception.BusinessException;
 import com.thewizecompany.billnova.exception.ResourceNotFoundException;
 import com.thewizecompany.billnova.repository.*;
+import com.thewizecompany.billnova.enums.InvoiceType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.ClassPathResource;
@@ -15,10 +16,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import org.thymeleaf.context.Context;
 import org.thymeleaf.spring6.SpringTemplateEngine;
+import org.thymeleaf.templateresolver.StringTemplateResolver;
+import org.thymeleaf.templatemode.TemplateMode;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
@@ -126,37 +130,85 @@ public class PdfGenerationService {
         ctx.setVariable("changeOrderAmount",
                 changeOrder!=null ? changeOrder.getAmount() : "");
 
+
         /*
-         * Project fields.
+         * Project fields
          */
         var project = projectRepository
-                .findByIdAndIsDeletedFalse(
-                        invoice.getProjectId()
-                )
-                .orElse(null);
-        ctx.setVariable("projectNumber",
-                project != null ? project.getCode() : "");
-        ctx.setVariable("projectName",
-                project != null ? project.getName() : "");
-        ctx.setVariable("contractAmount",
-                project != null ? project.getContractAmount() : "");
-        ctx.setVariable("remainingToInvoice", project != null ? project.getTotalAmount().subtract(project.getAmountReceived()) : "");
+                .findByIdAndIsDeletedFalse(invoice.getProjectId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Project", invoice.getProjectId().toString()
+                ));
 
-        //Previous Invoices List
-        List<Invoice> previousInvoices = null;
-        BigDecimal previousTotal = BigDecimal.ZERO;
-        if(project != null){
-            previousInvoices = invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId());
-            previousInvoices.remove(invoice);
-            previousInvoices = previousInvoices.stream()
-                    .filter(i -> Objects.equals(i.getInvoiceType(), invoice.getInvoiceType())).toList();
-            previousTotal = previousInvoices.stream()
-                    .map(Invoice::getAmount)
-                    .filter(Objects::nonNull)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+        ctx.setVariable("projectNumber", project.getCode());
+        ctx.setVariable("projectName", project.getName());
+        ctx.setVariable("contractAmount", project.getContractAmount());
+
+        /*
+         * Determine invoice target amount
+         */
+        BigDecimal targetAmount;
+
+        if (invoice.getInvoiceType() == InvoiceType.BASE_CONTRACT) {
+            targetAmount = project.getContractAmount();
+        } else {
+            if (changeOrder == null) {
+                throw new ResourceNotFoundException(
+                        "Change Order",
+                        String.valueOf(invoice.getCorId())
+                );
+            }
+            targetAmount = changeOrder.getAmount();
         }
-        ctx.setVariable("previousInvoices", previousInvoices != null ? previousInvoices : Collections.emptyList());
+
+        ctx.setVariable("targetAmount", targetAmount);
+
+        /*
+         * Previous invoices for the same billing target
+         */
+        List<Invoice> previousInvoices =
+                invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
+                        .stream()
+                        .filter(i -> !i.getId().equals(invoice.getId()))
+                        .filter(i -> i.getInvoiceType() == invoice.getInvoiceType())
+                        .filter(i ->
+                                invoice.getInvoiceType() != InvoiceType.CHANGE_ORDER
+                                        || Objects.equals(i.getCorId(), invoice.getCorId())
+                        )
+                        .toList();
+
+        BigDecimal previousTotal = previousInvoices.stream()
+                .map(Invoice::getAmount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        /*
+         * Billing percentage
+         */
+        BigDecimal invoicePercentage = BigDecimal.ZERO;
+
+        if (targetAmount != null &&
+                targetAmount.compareTo(BigDecimal.ZERO) > 0) {
+
+            invoicePercentage = invoice.getAmount()
+                    .multiply(BigDecimal.valueOf(100))
+                    .divide(targetAmount, 2, RoundingMode.HALF_UP);
+        }
+
+        /*
+         * Remaining amount to be invoiced after current invoice
+         */
+        BigDecimal remainingToInvoice = targetAmount
+                .subtract(previousTotal)
+                .subtract(invoice.getAmount());
+
+        ctx.setVariable("previousInvoices", previousInvoices);
         ctx.setVariable("previousTotal", previousTotal);
+        ctx.setVariable("invoicePercentage", invoicePercentage);
+        ctx.setVariable("remainingToInvoice", remainingToInvoice);
+        ctx.setVariable("totalBilledToDate",
+                previousTotal.add(invoice.getAmount()));
+
 
 
 
@@ -211,29 +263,31 @@ public class PdfGenerationService {
             Context context) {
 
         try {
-            /*
-             * STEP 1: Render HTML using Thymeleaf.
-             * Replaces ${variable} expressions with real values.
-             */
-            String renderedHtml = templateEngine
+            // STEP 1: Treat database HTML as an inline Thymeleaf template
+            StringTemplateResolver resolver = new StringTemplateResolver();
+            resolver.setTemplateMode(TemplateMode.HTML);
+            resolver.setCacheable(false);
+
+            SpringTemplateEngine inlineTemplateEngine = new SpringTemplateEngine();
+            inlineTemplateEngine.setTemplateResolver(resolver);
+
+            String renderedHtml = inlineTemplateEngine
                     .process(templateContent, context);
 
-            /*
-             * STEP 2: Convert rendered HTML to PDF
-             * using OpenHTMLToPDF.
-             */
+            // Convert HTML meta tag into XHTML-compatible format
+            renderedHtml = renderedHtml.replace(
+                    "<meta charset=\"UTF-8\">",
+                    "<meta charset=\"UTF-8\" />"
+            );
+
+            // STEP 2: Convert rendered HTML into PDF
             try (ByteArrayOutputStream outputStream =
                          new ByteArrayOutputStream()) {
 
-                PdfRendererBuilder builder =
-                        new PdfRendererBuilder();
+                PdfRendererBuilder builder = new PdfRendererBuilder();
 
                 builder.useFastMode();
-                builder.withHtmlContent(
-                        renderedHtml,
-                        null   // base URI — null is fine for
-                        // inline CSS templates
-                );
+                builder.withHtmlContent(renderedHtml, null);
                 builder.toStream(outputStream);
                 builder.run();
 
@@ -241,10 +295,8 @@ public class PdfGenerationService {
             }
 
         } catch (Exception e) {
-            log.error(
-                    "PDF generation failed: {}",
-                    e.getMessage(), e
-            );
+            log.error("PDF generation failed: {}", e.getMessage(), e);
+
             throw new BusinessException(
                     "Failed to generate PDF: " + e.getMessage()
             );

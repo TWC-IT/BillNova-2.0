@@ -60,6 +60,7 @@ public class Payment extends BaseEntity {
 
     private String metaData;
 
+    @Builder.Default
     @OneToMany(mappedBy = "payment", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<PaymentAllocation> allocations = new ArrayList<>();
 
