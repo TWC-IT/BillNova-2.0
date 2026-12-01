@@ -87,8 +87,17 @@ public class ChangeOrderService {
         if (request.getAmount() != null) {
             cor.setAmount(request.getAmount());
         }
-        if (!request.getDescription().isBlank()) {
+        if (request.getDescription()!=null && !request.getDescription().isBlank()) {
             cor.setMetaData(request.getDescription().trim().toLowerCase(Locale.ROOT));
+        }
+
+        // Draft to issue transition
+
+        if(request.getStatus()!=null) {
+            if (cor.getStatus() != ChangeOrderStatus.DRAFT || request.getStatus() != ChangeOrderStatus.ISSUED) {
+                throw new IllegalArgumentException("Only Draft Change Orders can be issued");
+            }
+            cor.setStatus(ChangeOrderStatus.ISSUED);
         }
         changeOrderRepository.save(cor);
         return ChangeOrderResponse.builder()
