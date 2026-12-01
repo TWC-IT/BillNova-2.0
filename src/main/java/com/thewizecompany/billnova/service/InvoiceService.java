@@ -228,7 +228,30 @@ public class InvoiceService {
         }
 
         invoiceRepository.save(invoice);
-        log.info("Invoice {} updated and saved as Draft", invoice.getCode());
+        // Recalculate project invoiced amount
+        BigDecimal totalInvoiced = invoiceRepository
+                .findByProjectIdAndIsDeletedFalse(invoice.getProjectId())
+                .stream()
+                .filter(i ->
+                        i.getStatus() == InvoiceStatus.ISSUED ||
+                                i.getStatus() == InvoiceStatus.PARTIALLY_PAID ||
+                                i.getStatus() == InvoiceStatus.PAID
+                )
+                .map(Invoice::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        Project project = projectRepository
+                .findByIdAndIsDeletedFalse(invoice.getProjectId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Project not found with id: ",
+                        invoice.getProjectId().toString()
+                ));
+
+        project.setInvoicedAmount(totalInvoiced);
+        projectRepository.save(project);
+
+        log.info("Invoice {} updated with status {}",
+                invoice.getCode(), invoice.getStatus());
 
         return InvoiceResponse.builder()
                 .id(invoice.getId())
