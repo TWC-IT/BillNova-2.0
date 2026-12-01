@@ -144,6 +144,8 @@ public class ProjectService {
 
     public PageResponse<ProjectResponse> getAll(Pageable pageable) {
         Page<Project> page = projectRepository.findAllByIsDeletedFalse(pageable);
+
+
         return PageResponse.from(
                 page.map(project -> ProjectResponse.builder()
                         .id(project.getId())
@@ -156,6 +158,12 @@ public class ProjectService {
                         .totalAmount(project.getTotalAmount())
                         .amountReceived(project.getAmountReceived())
                         .pendingPaymentAmount(invoiceRepository.getPendingAmountByProjectId(project.getId()))
+                        .client(clientRepository.findByIdAndIsDeletedFalse(project.getClientId())
+                                .orElseThrow(() -> new ResourceNotFoundException("Client not found with id: ", project.getClientId().toString()))
+                                .getName())
+                        .clientContact(clientContactRepository.findByIdAndIsDeletedFalse(project.getClientContactId())
+                                .orElseThrow(() -> new ResourceNotFoundException("Client Contact not found with id: ", project.getClientContactId().toString()))
+                                .getName())
                         .build())
         );
     }
