@@ -30,5 +30,5 @@ public class CreateInvoiceRequest {
     @NotNull(message = "Invoice type is required")
     private InvoiceType invoiceType;
 
-    private boolean isDraft = false;
+    private boolean draft;
 }

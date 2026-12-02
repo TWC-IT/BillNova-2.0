@@ -11,7 +11,6 @@ CREATE TABLE projects (
     client_id UUID NOT NULL ,
     client_contact_id UUID NOT NULL ,
     contract_amount DECIMAL(19, 2) NOT NULL ,
-    invoiced_amount DECIMAL(19, 2) NOT NULL ,
     total_amount DECIMAL(19, 2) NOT NULL ,
     amount_received DECIMAL(19, 2) NOT NULL ,
 

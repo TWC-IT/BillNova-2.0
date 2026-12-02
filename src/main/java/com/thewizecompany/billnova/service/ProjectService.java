@@ -6,6 +6,7 @@ import com.thewizecompany.billnova.dto.ProjectResponse;
 import com.thewizecompany.billnova.dto.UpdateProjectRequest;
 import com.thewizecompany.billnova.entity.ClientContact;
 import com.thewizecompany.billnova.entity.Clients;
+import com.thewizecompany.billnova.entity.Invoice;
 import com.thewizecompany.billnova.entity.Project;
 import com.thewizecompany.billnova.enums.ProjectStatus;
 import com.thewizecompany.billnova.enums.SequenceType;
@@ -22,8 +23,11 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
 import java.time.Year;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 
 
@@ -72,7 +76,11 @@ public class ProjectService {
                 .status(project.getStatus())
                 .location(project.getLocation())
                 .contractAmount(project.getContractAmount())
-                .invoicedAmount(project.getInvoicedAmount())
+                .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
+                        .stream()
+                        .map(Invoice::getAmount)
+                        .filter(Objects::nonNull)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add))
                 .totalAmount(project.getTotalAmount())
                 .amountReceived(project.getAmountReceived())
                 .client(client.getName())
@@ -111,7 +119,11 @@ public class ProjectService {
             project.setLocation(request.getLocation());
         }
         if (request.getContractAmount() != null) {
-            if (request.getContractAmount().compareTo(project.getInvoicedAmount()) < 0) {
+            if (request.getContractAmount().compareTo(invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
+                    .stream()
+                    .map(Invoice::getAmount)
+                    .filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)) < 0) {
                 throw new IllegalArgumentException("Amount already invoiced for the project. Increase the contract amount value");
             }
             project.setContractAmount(request.getContractAmount());
@@ -136,7 +148,11 @@ public class ProjectService {
                 .clientContact(contact.getName())
                 .clientContactEmail(contact.getEmail())
                 .contractAmount(project.getContractAmount())
-                .invoicedAmount(project.getInvoicedAmount())
+                .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
+                        .stream()
+                        .map(Invoice::getAmount)
+                        .filter(Objects::nonNull)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add))
                 .totalAmount(project.getTotalAmount())
                 .amountReceived(project.getAmountReceived())
                 .build();
@@ -154,7 +170,11 @@ public class ProjectService {
                         .status(project.getStatus())
                         .location(project.getLocation())
                         .contractAmount(project.getContractAmount())
-                        .invoicedAmount(project.getInvoicedAmount())
+                        .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
+                                .stream()
+                                .map(Invoice::getAmount)
+                                .filter(Objects::nonNull)
+                                .reduce(BigDecimal.ZERO, BigDecimal::add))
                         .totalAmount(project.getTotalAmount())
                         .amountReceived(project.getAmountReceived())
                         .pendingPaymentAmount(invoiceRepository.getPendingAmountByProjectId(project.getId()))
@@ -180,7 +200,11 @@ public class ProjectService {
                         .status(project.getStatus())
                         .location(project.getLocation())
                         .contractAmount(project.getContractAmount())
-                        .invoicedAmount(project.getInvoicedAmount())
+                        .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
+                                .stream()
+                                .map(Invoice::getAmount)
+                                .filter(Objects::nonNull)
+                                .reduce(BigDecimal.ZERO, BigDecimal::add))
                         .totalAmount(project.getTotalAmount())
                         .amountReceived(project.getAmountReceived())
                         .client(client.getName())
@@ -251,7 +275,11 @@ public class ProjectService {
                 .location(project.getLocation())
                 .status(project.getStatus())
                 .contractAmount(project.getContractAmount())
-                .invoicedAmount(project.getInvoicedAmount())
+                .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
+                        .stream()
+                        .map(Invoice::getAmount)
+                        .filter(Objects::nonNull)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add))
                 .totalAmount(project.getTotalAmount())
                 .amountReceived(project.getAmountReceived())
                 .pendingPaymentAmount(

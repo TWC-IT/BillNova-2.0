@@ -78,11 +78,6 @@ public class Project extends BaseEntity {
     )
     private UUID clientContactId;
     @Column(
-            name = "invoiced_amount"
-    )
-    @Builder.Default
-    private BigDecimal invoicedAmount = BigDecimal.ZERO;
-    @Column(
             name = "total_amount"
     )
     @Builder.Default

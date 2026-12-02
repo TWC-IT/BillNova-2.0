@@ -18,6 +18,9 @@ CREATE TABLE invoices (
 
                           CONSTRAINT uq_indexes_code UNIQUE (code),
     CONSTRAINT pk_invoices_id PRIMARY KEY (id),
+    CONSTRAINT fk_invoices_cor_id FOREIGN KEY (cor_id) REFERENCES change_orders(id) ON DELETE CASCADE,
+    CONSTRAINT fk_invoices_project_id FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE ,
+    CONSTRAINT fk_invoices_client_id FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE ,
                           CONSTRAINT chk_invoices_status CHECK ( status IN ('DRAFT', 'ISSUED', 'PAID', 'LOST', 'PARTIALLY_PAID') )
 );
 

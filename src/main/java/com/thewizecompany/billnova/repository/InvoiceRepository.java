@@ -20,6 +20,7 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
 
     Optional<Invoice> findByIdAndIsDeletedFalse(UUID invoiceId);
 
+
     @Query(
             value = """
             SELECT * FROM invoices

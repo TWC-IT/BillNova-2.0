@@ -70,9 +70,12 @@ public class ChangeOrderService {
     public void delete(UUID id) {
         ChangeOrder cor = changeOrderRepository.findByIdAndIsDeletedFalse(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Change Order not found with id: ", id.toString()));
-        if (cor.getStatus().equals(ChangeOrderStatus.ISSUED) || cor.getStatus().equals(ChangeOrderStatus.PAID)) {
-            throw new IllegalArgumentException("Change Order is already issued");
+        if (cor.getStatus().equals(ChangeOrderStatus.PAID)) {
+            throw new IllegalArgumentException("Change Order is already paid");
         }
+        Project project = projectRepository.findByIdAndIsDeletedFalse(cor.getProjectId())
+                .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", id.toString()));
+        project.setTotalAmount(project.getTotalAmount().subtract(cor.getAmount()));
         cor.markDeleted();
         changeOrderRepository.delete(cor);
     }
@@ -85,6 +88,11 @@ public class ChangeOrderService {
             throw new IllegalArgumentException("Change Order is already issued");
         }
         if (request.getAmount() != null) {
+
+            Project project = projectRepository.findByIdAndIsDeletedFalse(cor.getProjectId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", id.toString()));
+            project.setTotalAmount(project.getTotalAmount().subtract(cor.getAmount()).add(request.getAmount()));
+            projectRepository.save(project);
             cor.setAmount(request.getAmount());
         }
         if (request.getDescription()!=null && !request.getDescription().isBlank()) {
@@ -98,6 +106,10 @@ public class ChangeOrderService {
                 throw new IllegalArgumentException("Only Draft Change Orders can be issued");
             }
             cor.setStatus(ChangeOrderStatus.ISSUED);
+            Project project = projectRepository.findByIdAndIsDeletedFalse(cor.getProjectId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", id.toString()));
+            project.setTotalAmount(project.getTotalAmount().add(request.getAmount() != null ? request.getAmount() : cor.getAmount()));
+            projectRepository.save(project);
         }
         changeOrderRepository.save(cor);
         return ChangeOrderResponse.builder()
@@ -130,7 +142,7 @@ public class ChangeOrderService {
             );
     }
 
-    @Transactional
+
     private String generateCode(String projectCode, UUID projectId) {
 
         String query = """

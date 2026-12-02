@@ -41,14 +41,14 @@ public class InvoiceService {
     private final ChangeOrderRepository changeOrderRepository;
 
     @Transactional
-    public InvoiceResponse create(CreateInvoiceRequest request){
+    public InvoiceResponse create(CreateInvoiceRequest request) {
         Project project = projectRepository.findByIdAndIsDeletedFalse(request.getProjectId())
                 .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", request.getProjectId().toString()));
 
         ChangeOrder cor = null;
 
-        if(request.getInvoiceType().equals(InvoiceType.CHANGE_ORDER)){
-            if(request.getChangeOrderId() == null){
+        if (request.getInvoiceType().equals(InvoiceType.CHANGE_ORDER)) {
+            if (request.getChangeOrderId() == null) {
                 throw new BusinessException(
                         "Change order Id required for invoice type change order"
                 );
@@ -56,21 +56,21 @@ public class InvoiceService {
             cor = changeOrderRepository.findByIdAndIsDeletedFalse(request.getChangeOrderId())
                     .orElseThrow(() -> new ResourceNotFoundException("Change order not found with id: ", request.getChangeOrderId().toString()));
 
-            if (!request.getProjectId().equals(cor.getProjectId())){
+            if (!request.getProjectId().equals(cor.getProjectId())) {
                 throw new BusinessException("Change order does not belong to the same project");
             }
-            if (cor.getStatus().equals(ChangeOrderStatus.DRAFT)){
+            if (cor.getStatus().equals(ChangeOrderStatus.DRAFT)) {
                 throw new BusinessException("Cannot invoice for draft change orders");
             }
         }
         // Extracting target amount
         BigDecimal targetAmount = extractTargetAmount(project, cor, request.getInvoiceType());
         BigDecimal finalAmount;
-        if(request.getPercentage() != null && request.getPercentage().compareTo(BigDecimal.ZERO) > 0){
-            finalAmount = targetAmount.multiply(request.getPercentage()).divide(BigDecimal.valueOf(100),2, RoundingMode.HALF_UP);
-        }else if( request.getAmount() != null && request.getAmount().compareTo(BigDecimal.ZERO) > 0){
+        if (request.getPercentage() != null && request.getPercentage().compareTo(BigDecimal.ZERO) > 0) {
+            finalAmount = targetAmount.multiply(request.getPercentage()).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+        } else if (request.getAmount() != null && request.getAmount().compareTo(BigDecimal.ZERO) > 0) {
             finalAmount = request.getAmount();
-        }else{
+        } else {
             throw new BusinessException("Must provide valid amount or percentage for invoicing");
         }
 
@@ -78,7 +78,7 @@ public class InvoiceService {
 
         BigDecimal newTotalInvoiced = alreadyInvoiced.add(finalAmount);
 
-        if(newTotalInvoiced.compareTo(targetAmount) > 0){
+        if (newTotalInvoiced.compareTo(targetAmount) > 0) {
             BigDecimal remaining = targetAmount.subtract(alreadyInvoiced);
             throw new BusinessException(
                     "Overbilling, invoice amount cannot exceed Project/Change Order amount"
@@ -87,6 +87,7 @@ public class InvoiceService {
 
         BillingStatus billingStatus = newTotalInvoiced.compareTo(targetAmount) == 0 ?
                 BillingStatus.FULL_AND_FINAL : BillingStatus.PARTIAL;
+
 
         Invoice invoice = Invoice.builder()
                 .projectId(project.getId())
@@ -102,7 +103,6 @@ public class InvoiceService {
 
         Invoice saved = invoiceRepository.save(invoice);
 
-        project.setInvoicedAmount(project.getInvoicedAmount().add(finalAmount));
         projectRepository.save(project);
 
         return InvoiceResponse.builder()
@@ -226,6 +226,10 @@ public class InvoiceService {
             invoice.setBillingStatus(newBillingStatus);
             invoice.setStatus(InvoiceStatus.DRAFT);
         }
+        // handle draft to isssue
+        if(invoice.getStatus().equals(InvoiceStatus.DRAFT ) && request.getStatus().equals(InvoiceStatus.ISSUED)){
+            invoice.setStatus(InvoiceStatus.ISSUED);
+        }
 
         invoiceRepository.save(invoice);
         // Recalculate project invoiced amount
@@ -240,15 +244,6 @@ public class InvoiceService {
                 .map(Invoice::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        Project project = projectRepository
-                .findByIdAndIsDeletedFalse(invoice.getProjectId())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Project not found with id: ",
-                        invoice.getProjectId().toString()
-                ));
-
-        project.setInvoicedAmount(totalInvoiced);
-        projectRepository.save(project);
 
         log.info("Invoice {} updated with status {}",
                 invoice.getCode(), invoice.getStatus());
