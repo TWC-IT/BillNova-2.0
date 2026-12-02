@@ -58,7 +58,7 @@ public class TemplateService {
             template.setName(request.getTemplateName().trim().toLowerCase(Locale.ROOT));
         }
         if(!request.getContent().isBlank()){
-            template.setContent(request.getContent().trim().toLowerCase(Locale.ROOT));
+            template.setContent(request.getContent().trim());
         }
         if (request.isDefault()){
             templateRepository.demoteCurrentDefault();

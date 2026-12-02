@@ -4,19 +4,13 @@ package com.thewizecompany.billnova.service;
 import com.thewizecompany.billnova.dto.CreateProjectRequest;
 import com.thewizecompany.billnova.dto.ProjectResponse;
 import com.thewizecompany.billnova.dto.UpdateProjectRequest;
-import com.thewizecompany.billnova.entity.ClientContact;
-import com.thewizecompany.billnova.entity.Clients;
-import com.thewizecompany.billnova.entity.Invoice;
-import com.thewizecompany.billnova.entity.Project;
+import com.thewizecompany.billnova.entity.*;
+import com.thewizecompany.billnova.enums.InvoiceStatus;
 import com.thewizecompany.billnova.enums.ProjectStatus;
 import com.thewizecompany.billnova.enums.SequenceType;
 import com.thewizecompany.billnova.exception.ResourceNotFoundException;
-import com.thewizecompany.billnova.repository.ChangeOrderRepository;
-import com.thewizecompany.billnova.repository.ClientContactRepository;
-import com.thewizecompany.billnova.repository.ClientRepository;
-import com.thewizecompany.billnova.repository.ProjectRepository;
+import com.thewizecompany.billnova.repository.*;
 import com.thewizecompany.billnova.responses.PageResponse;
-import com.thewizecompany.billnova.repository.InvoiceRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -42,6 +36,7 @@ public class ProjectService {
     private final ClientContactRepository clientContactRepository;
     private final SequenceService sequenceService;
     private final InvoiceRepository invoiceRepository;
+    private final PaymentAllocationRepository paymentAllocationRepository;
 
     @Transactional
     public ProjectResponse createProject(CreateProjectRequest request) {
@@ -76,11 +71,7 @@ public class ProjectService {
                 .status(project.getStatus())
                 .location(project.getLocation())
                 .contractAmount(project.getContractAmount())
-                .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
-                        .stream()
-                        .map(Invoice::getAmount)
-                        .filter(Objects::nonNull)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add))
+                .invoicedAmount(getTotalInvoicedAmount(project.getId()))
                 .totalAmount(project.getTotalAmount())
                 .amountReceived(project.getAmountReceived())
                 .client(client.getName())
@@ -148,11 +139,7 @@ public class ProjectService {
                 .clientContact(contact.getName())
                 .clientContactEmail(contact.getEmail())
                 .contractAmount(project.getContractAmount())
-                .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
-                        .stream()
-                        .map(Invoice::getAmount)
-                        .filter(Objects::nonNull)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add))
+                .invoicedAmount(getTotalInvoicedAmount(projectId))
                 .totalAmount(project.getTotalAmount())
                 .amountReceived(project.getAmountReceived())
                 .build();
@@ -170,11 +157,7 @@ public class ProjectService {
                         .status(project.getStatus())
                         .location(project.getLocation())
                         .contractAmount(project.getContractAmount())
-                        .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
-                                .stream()
-                                .map(Invoice::getAmount)
-                                .filter(Objects::nonNull)
-                                .reduce(BigDecimal.ZERO, BigDecimal::add))
+                        .invoicedAmount(getTotalInvoicedAmount(project.getId()))
                         .totalAmount(project.getTotalAmount())
                         .amountReceived(project.getAmountReceived())
                         .pendingPaymentAmount(invoiceRepository.getPendingAmountByProjectId(project.getId()))
@@ -200,11 +183,7 @@ public class ProjectService {
                         .status(project.getStatus())
                         .location(project.getLocation())
                         .contractAmount(project.getContractAmount())
-                        .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
-                                .stream()
-                                .map(Invoice::getAmount)
-                                .filter(Objects::nonNull)
-                                .reduce(BigDecimal.ZERO, BigDecimal::add))
+                        .invoicedAmount(getTotalInvoicedAmount(project.getId()))
                         .totalAmount(project.getTotalAmount())
                         .amountReceived(project.getAmountReceived())
                         .client(client.getName())
@@ -225,6 +204,10 @@ public class ProjectService {
             throw new IllegalStateException("Project is already lost");
         }
         project.setStatus(ProjectStatus.LOST);
+        invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
+                .stream()
+                .filter(i -> i.getStatus().equals(InvoiceStatus.ISSUED) || i.getStatus().equals(InvoiceStatus.PARTIALLY_PAID))
+                .forEach(i -> {i.setStatus(InvoiceStatus.LOST);});
         projectRepository.save(project);
     }
 
@@ -275,13 +258,10 @@ public class ProjectService {
                 .location(project.getLocation())
                 .status(project.getStatus())
                 .contractAmount(project.getContractAmount())
-                .invoicedAmount(invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
-                        .stream()
-                        .map(Invoice::getAmount)
-                        .filter(Objects::nonNull)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add))
+                .invoicedAmount(getTotalInvoicedAmount(project.getId()))
                 .totalAmount(project.getTotalAmount())
-                .amountReceived(project.getAmountReceived())
+                .amountReceived(totalAmountReceived(project.getId()))
+                .totalLostAmount(getTotalLostAmount(project.getId()))
                 .pendingPaymentAmount(
                         invoiceRepository.getPendingAmountByProjectId(projectId)
                 )
@@ -289,5 +269,49 @@ public class ProjectService {
                 .clientContact(contact.getName())
                 .clientContactEmail(contact.getEmail())
                 .build();
+    }
+
+    private BigDecimal getTotalInvoicedAmount(UUID projectId) {
+        return invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
+                .stream()
+                .filter(invoice -> invoice.getStatus() != InvoiceStatus.DRAFT)
+                .map(Invoice::getAmount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private BigDecimal totalAmountReceived(UUID projectId) {
+
+           return invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
+                .stream()
+                .filter(invoice -> invoice.getStatus() == InvoiceStatus.PAID || invoice.getStatus() == InvoiceStatus.PARTIALLY_PAID || invoice.getStatus() == InvoiceStatus.LOST)
+                .map(invoice ->
+                        paymentAllocationRepository.findAllByInvoice(invoice)
+                                .stream()
+                                .map(PaymentAllocation::getAllocatedAmount)
+                                .filter(Objects::nonNull)
+                                .reduce(BigDecimal.ZERO, BigDecimal::add))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    public BigDecimal getTotalLostAmount(UUID projectId) {
+        BigDecimal totalInvoiced = invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
+                .stream()
+                .filter(invoice -> invoice.getStatus() == InvoiceStatus.LOST)
+                .map(Invoice::getAmount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalReceived = invoiceRepository.findByProjectIdAndIsDeletedFalse(projectId)
+                .stream()
+                .filter(invoice -> invoice.getStatus() == InvoiceStatus.LOST)
+                .map(invoice ->
+                        paymentAllocationRepository.findAllByInvoice(invoice)
+                                .stream()
+                                .map(PaymentAllocation::getAllocatedAmount)
+                                .filter(Objects::nonNull)
+                                .reduce(BigDecimal.ZERO, BigDecimal::add))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        return  totalInvoiced.subtract(totalReceived);
     }
 }

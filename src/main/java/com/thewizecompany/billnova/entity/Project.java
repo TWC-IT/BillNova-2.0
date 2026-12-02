@@ -88,4 +88,5 @@ public class Project extends BaseEntity {
     @Builder.Default
     private BigDecimal amountReceived = BigDecimal.ZERO;
 
+
 }

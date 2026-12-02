@@ -2,6 +2,9 @@ package com.thewizecompany.billnova.service;
 
 import com.thewizecompany.billnova.dto.DashboardResponse;
 import com.thewizecompany.billnova.dto.RecentPaymentResponse;
+import com.thewizecompany.billnova.entity.Clients;
+import com.thewizecompany.billnova.entity.Payment;
+import com.thewizecompany.billnova.entity.Project;
 import com.thewizecompany.billnova.enums.ProjectStatus;
 import com.thewizecompany.billnova.repository.InvoiceRepository;
 import com.thewizecompany.billnova.repository.ProjectRepository;
@@ -12,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.domain.PageRequest;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Service
@@ -22,6 +26,7 @@ public class DashboardService {
     private final InvoiceRepository invoiceRepository;
     private final PaymentRepository paymentRepository;
     private final ClientRepository clientRepository;
+    private final ProjectService projectService;
 
     @Transactional(readOnly = true)
     public DashboardResponse getDashboard() {
@@ -43,6 +48,11 @@ public class DashboardService {
                 .totalInvoicedAmount(
                         invoiceRepository.getTotalInvoicedAmount()
                 )
+                .totalReceivedAmount(paymentRepository.findAll().stream().map(Payment::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add))
+                .totalLostAmount(projectRepository.findAll().stream()
+                        .filter(project -> !project.isDeleted())
+                        .map(project -> projectService.getTotalLostAmount(project.getId()))
+                        .reduce(BigDecimal.ZERO, BigDecimal::add))
                 .build();
     }
 
@@ -51,7 +61,7 @@ public class DashboardService {
 
         var recentPayments =
                 paymentRepository.findAllByIsDeletedFalseOrderByPaymentDateDesc(
-                        PageRequest.of(0, Math.max(1, Math.min(size, 50)))
+                        PageRequest.of(0, Math.clamp(size, 1, 50))
                 );
 
         return recentPayments.stream()
@@ -61,12 +71,12 @@ public class DashboardService {
 
                             String clientName = clientRepository
                                     .findByIdAndIsDeletedFalse(invoice.getClientId())
-                                    .map(client -> client.getName())
+                                    .map(Clients::getName)
                                     .orElse("-");
 
                             String projectName = projectRepository
                                     .findByIdAndIsDeletedFalse(invoice.getProjectId())
-                                    .map(project -> project.getName())
+                                    .map(Project::getName)
                                     .orElse("-");
 
                             return RecentPaymentResponse.builder()

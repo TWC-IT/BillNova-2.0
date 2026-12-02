@@ -21,6 +21,7 @@ public class ProjectResponse {
     private BigDecimal totalAmount;
     private BigDecimal amountReceived;
     private BigDecimal pendingPaymentAmount;
+    private BigDecimal totalLostAmount;
     private String client;
     private String clientContact;
     private String clientContactEmail;

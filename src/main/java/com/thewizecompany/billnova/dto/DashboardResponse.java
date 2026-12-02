@@ -16,4 +16,7 @@ public class DashboardResponse {
     private BigDecimal totalNonInvoicedAmount;
 
     private BigDecimal totalInvoicedAmount;
+
+    private BigDecimal totalReceivedAmount;
+    private BigDecimal totalLostAmount;
 }

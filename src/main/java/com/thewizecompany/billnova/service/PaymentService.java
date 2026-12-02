@@ -12,8 +12,11 @@ import com.thewizecompany.billnova.exception.BusinessException;
 import com.thewizecompany.billnova.exception.ResourceNotFoundException;
 import com.thewizecompany.billnova.repository.InvoiceRepository;
 import com.thewizecompany.billnova.repository.PaymentRepository;
+import com.thewizecompany.billnova.responses.PageResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,7 +28,11 @@ import java.util.UUID;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class PaymentService {
+public class
+
+
+
+PaymentService {
     private final PaymentRepository paymentRepository;
     private final InvoiceRepository invoiceRepository;
     private final SequenceService sequenceService;
@@ -94,6 +101,20 @@ public class PaymentService {
         }
         payment.markDeleted();
         paymentRepository.save(payment);
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<PaymentResponse> getAll(Pageable pageable){
+        Page<Payment> page = paymentRepository.findAllByIsDeletedFalseOrderByPaymentDateDesc(pageable);
+        return PageResponse.from(
+                page.map(payment -> PaymentResponse.builder()
+                        .id(payment.getId())
+                        .paymentCode(payment.getCode())
+                        .paymentDate(payment.getPaymentDate())
+                        .amount(payment.getAmount())
+                        .metaData(payment.getMetaData())
+                        .build())
+        );
     }
 
     private String generateCode(){
