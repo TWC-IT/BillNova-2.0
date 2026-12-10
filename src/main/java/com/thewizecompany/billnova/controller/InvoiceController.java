@@ -10,9 +10,9 @@ import com.thewizecompany.billnova.service.InvoiceService;
 import com.thewizecompany.billnova.service.PdfGenerationService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
+import com.thewizecompany.billnova.util.PageableFactory;
+import java.util.Set;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -62,11 +62,8 @@ public class InvoiceController {
             @RequestParam(defaultValue = "invoiceDate") String sortBy,
             @RequestParam(defaultValue = "desc") String sortDir
     ) {
-        Sort sort = sortDir.equalsIgnoreCase("asc") ?
-                Sort.by(sortBy).ascending() :
-                Sort.by(sortBy).descending();
-
-        Pageable pageable = PageRequest.of(page, size, sort);
+        Pageable pageable = PageableFactory.of(
+                page, size, sortBy, sortDir, Set.of("invoiceDate", "createdAt", "amount", "status"), "invoiceDate");
 
         return ResponseEntity.ok(
                 ApiResponse.ok(

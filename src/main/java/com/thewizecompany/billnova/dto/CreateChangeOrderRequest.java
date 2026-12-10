@@ -15,7 +15,7 @@ public class CreateChangeOrderRequest {
     @NotNull(message = "Project id is required")
     private UUID projectId;
     private String description;
-    @NotNull(message = "Project id is required")
-    @DecimalMin(value = "0.01")
+    @NotNull(message = "Amount is required")
+    @DecimalMin(value = "0.01", message = "Amount must be greater than zero")
     private BigDecimal amount;
 }

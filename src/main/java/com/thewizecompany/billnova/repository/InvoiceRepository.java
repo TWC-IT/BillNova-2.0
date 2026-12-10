@@ -20,6 +20,8 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
 
     Optional<Invoice> findByIdAndIsDeletedFalse(UUID invoiceId);
 
+    boolean existsByCorIdAndIsDeletedFalse(UUID corId);
+
 
     @Query(
             value = """
@@ -84,5 +86,5 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID> {
     BigDecimal getPendingAmountByProjectId(
             @Param("projectId") UUID projectId
     );
-}
 
+}

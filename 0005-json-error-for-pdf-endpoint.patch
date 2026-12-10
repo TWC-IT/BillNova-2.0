@@ -1,0 +1,55 @@
+diff --git a/src/main/java/com/thewizecompany/billnova/exception/GlobalExceptionHandler.java b/src/main/java/com/thewizecompany/billnova/exception/GlobalExceptionHandler.java
+index 65014ab..a65ea1f 100644
+--- a/src/main/java/com/thewizecompany/billnova/exception/GlobalExceptionHandler.java
++++ b/src/main/java/com/thewizecompany/billnova/exception/GlobalExceptionHandler.java
+@@ -8,6 +8,7 @@ import org.springframework.dao.DataIntegrityViolationException;
+ import org.springframework.dao.OptimisticLockingFailureException;
+ import org.springframework.http.HttpHeaders;
+ import org.springframework.http.HttpStatus;
++import org.springframework.http.MediaType;
+ import org.springframework.http.HttpStatusCode;
+ import org.springframework.http.ResponseEntity;
+ import org.springframework.security.access.AccessDeniedException;
+@@ -140,6 +141,9 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+         ApiResponse<Void> body = (correlationId == null)
+                 ? ApiResponse.error(message, code)
+                 : ApiResponse.error(message, code, correlationId);
+-        return ResponseEntity.status(status).body(body);
++        // Explicit content type: when the failing request asked for another type (e.g. Accept: application/pdf on the
++        // invoice PDF endpoint) Spring otherwise cannot write the JSON error and answers with an HTTP 500
++        // (HttpMediaTypeNotAcceptableException) that hides the real message.
++        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON).body(body);
+     }
+ }
+\ No newline at end of file
+diff --git a/src/test/java/com/thewizecompany/billnova/exception/GlobalExceptionHandlerTest.java b/src/test/java/com/thewizecompany/billnova/exception/GlobalExceptionHandlerTest.java
+index b98211e..98c6fda 100644
+--- a/src/test/java/com/thewizecompany/billnova/exception/GlobalExceptionHandlerTest.java
++++ b/src/test/java/com/thewizecompany/billnova/exception/GlobalExceptionHandlerTest.java
+@@ -65,6 +65,9 @@ class GlobalExceptionHandlerTest {
+         @GetMapping("/boom")
+         void boom() { throw new IllegalStateException("database password is hunter2"); }
+ 
++        @GetMapping(value = "/pdf", produces = "application/pdf")
++        byte[] pdf() { throw new BusinessException("Provide template id or set a default template"); }
++
+         @PostMapping("/validate")
+         void validate(@Valid @RequestBody Body body) { }
+     }
+@@ -176,6 +179,16 @@ class GlobalExceptionHandlerTest {
+                 .andExpect(jsonPath("$.message").value("name: name is required"));
+     }
+ 
++    @Test
++    void errorsAreJsonEvenWhenTheClientAskedForAPdf() throws Exception {
++        // Regression: GET invoice PDF with "Accept: application/pdf" and no default template ended in
++        // HttpMediaTypeNotAcceptableException (HTTP 500) instead of the 422 business error.
++        mvc.perform(get("/pdf").accept("application/pdf"))
++                .andExpect(status().isUnprocessableEntity())
++                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().contentTypeCompatibleWith(APPLICATION_JSON))
++                .andExpect(jsonPath("$.message").value("Provide template id or set a default template"));
++    }
++
+     @Test
+     void malformedJsonIs400() throws Exception {
+         mvc.perform(post("/validate").contentType(APPLICATION_JSON).content("{not json"))

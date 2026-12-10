@@ -114,14 +114,7 @@ public class Invoice extends BaseEntity {
 
     public void updateStatus(BigDecimal amount){
         this.amountPaid = this.amountPaid.add(amount);
-
-        if(this.amountPaid.compareTo(this.amount) >= 0){
-            this.setStatus(InvoiceStatus.PAID);
-        }else if (this.amountPaid.compareTo(BigDecimal.ZERO) > 0){
-            this.setStatus(InvoiceStatus.PARTIALLY_PAID);
-        }else {
-            this.setStatus(InvoiceStatus.ISSUED);
-        }
+        recalculateStatus();
     }
 
     public void reversePayment(BigDecimal amount) {
@@ -130,7 +123,14 @@ public class Invoice extends BaseEntity {
         if (this.amountPaid.compareTo(BigDecimal.ZERO) < 0) {
             this.amountPaid = BigDecimal.ZERO;
         }
+        recalculateStatus();
+    }
 
+    /** LOST and DRAFT invoices keep their status; payments never resurrect them. */
+    private void recalculateStatus() {
+        if (this.status == InvoiceStatus.LOST || this.status == InvoiceStatus.DRAFT) {
+            return;
+        }
         if (this.amountPaid.compareTo(this.amount) >= 0) {
             this.status = InvoiceStatus.PAID;
         } else if (this.amountPaid.compareTo(BigDecimal.ZERO) > 0) {

@@ -12,7 +12,7 @@ public class PageResponse<T> {
     private final List<T> content;
     private final int page;
     private final int size;
-    private final int totalElements;
+    private final long totalElements;
     private final int totalPages;
     private final boolean first;
     private final boolean last;
@@ -24,7 +24,7 @@ public class PageResponse<T> {
                 .content(page.getContent())
                 .page(page.getNumber())
                 .size(page.getSize())
-                .totalElements(page.getNumberOfElements())
+                .totalElements(page.getTotalElements())
                 .totalPages(page.getTotalPages())
                 .first(page.isFirst())
                 .last(page.isLast())

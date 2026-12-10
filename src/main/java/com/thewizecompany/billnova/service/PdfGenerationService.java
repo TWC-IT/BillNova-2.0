@@ -1,134 +1,188 @@
 package com.thewizecompany.billnova.service;
 
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
+import com.thewizecompany.billnova.config.AppProperties;
+import com.thewizecompany.billnova.entity.ChangeOrder;
+import com.thewizecompany.billnova.entity.ClientContact;
+import com.thewizecompany.billnova.entity.Clients;
 import com.thewizecompany.billnova.entity.Invoice;
 import com.thewizecompany.billnova.entity.PaymentAllocation;
+import com.thewizecompany.billnova.entity.Project;
 import com.thewizecompany.billnova.entity.Template;
+import com.thewizecompany.billnova.enums.InvoiceStatus;
+import com.thewizecompany.billnova.enums.InvoiceType;
 import com.thewizecompany.billnova.exception.BusinessException;
 import com.thewizecompany.billnova.exception.ResourceNotFoundException;
-import com.thewizecompany.billnova.repository.*;
-import com.thewizecompany.billnova.enums.InvoiceType;
-import lombok.RequiredArgsConstructor;
+import com.thewizecompany.billnova.repository.ChangeOrderRepository;
+import com.thewizecompany.billnova.repository.ClientContactRepository;
+import com.thewizecompany.billnova.repository.ClientRepository;
+import com.thewizecompany.billnova.repository.InvoiceRepository;
+import com.thewizecompany.billnova.repository.ProjectRepository;
+import com.thewizecompany.billnova.repository.TemplateRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Entities;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
 import org.thymeleaf.context.Context;
 import org.thymeleaf.spring6.SpringTemplateEngine;
-import org.thymeleaf.templateresolver.StringTemplateResolver;
 import org.thymeleaf.templatemode.TemplateMode;
-import org.jsoup.Jsoup;
-import org.jsoup.nodes.Document;
+import org.thymeleaf.templateresolver.StringTemplateResolver;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.Base64;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PdfGenerationService {
 
-    private final TemplateService templateService;
+    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
     private final TemplateRepository templateRepository;
     private final InvoiceRepository invoiceRepository;
-    private final PaymentRepository paymentRepository;
     private final ProjectRepository projectRepository;
     private final ClientRepository clientRepository;
     private final ClientContactRepository clientContactRepository;
-    private final SpringTemplateEngine templateEngine;
     private final ChangeOrderRepository changeOrderRepository;
+    private final AppProperties appProperties;
 
-    private  static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    /** Built once: creating an engine per request is expensive and leaks template-cache state. */
+    private final SpringTemplateEngine inlineTemplateEngine;
+
+    public PdfGenerationService(TemplateRepository templateRepository,
+                                InvoiceRepository invoiceRepository,
+                                ProjectRepository projectRepository,
+                                ClientRepository clientRepository,
+                                ClientContactRepository clientContactRepository,
+                                ChangeOrderRepository changeOrderRepository,
+                                AppProperties appProperties) {
+        this.templateRepository = templateRepository;
+        this.invoiceRepository = invoiceRepository;
+        this.projectRepository = projectRepository;
+        this.clientRepository = clientRepository;
+        this.clientContactRepository = clientContactRepository;
+        this.changeOrderRepository = changeOrderRepository;
+        this.appProperties = appProperties;
+
+        // The database HTML is treated as an inline Thymeleaf template.
+        StringTemplateResolver resolver = new StringTemplateResolver();
+        resolver.setTemplateMode(TemplateMode.HTML);
+        resolver.setCacheable(false);
+        this.inlineTemplateEngine = new SpringTemplateEngine();
+        this.inlineTemplateEngine.setTemplateResolver(resolver);
+    }
 
     @Transactional(readOnly = true)
-    public byte[] generateInvoicePdf(UUID invoiceId, UUID templateId) {
+    public byte[] generateInvoicePdf(
+            UUID invoiceId,
+            UUID templateId) {
 
         Invoice invoice = invoiceRepository
                 .findByIdAndIsDeletedFalse(invoiceId)
-                .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId.toString()));
+                .orElseThrow(() ->
+                        new ResourceNotFoundException(
+                                "Invoice", invoiceId.toString()
+                        )
+                );
 
-        if (templateId == null) {
+        if (templateId == null){
             templateId = templateRepository.getDefaultTemplateId()
                     .orElseThrow(() -> new BusinessException("Provide template id or set a default template"));
         }
 
         UUID finalTemplateId = templateId;
-        Template template = templateRepository.findByIdAndIsDeletedFalse(finalTemplateId)
-                .orElseThrow(() -> new ResourceNotFoundException("Template not found with id: ", finalTemplateId.toString()));
+        Template template = templateRepository.findByIdAndIsDeletedFalse(templateId)
+                .orElseThrow(() -> new ResourceNotFoundException("Template", finalTemplateId.toString()));
 
         Context ctx = new Context();
 
-        // Invoice fields (null-safe)
-        BigDecimal amount = Objects.requireNonNullElse(invoice.getAmount(), BigDecimal.ZERO);
-        BigDecimal amountPaid = Objects.requireNonNullElse(invoice.getAmountPaid(), BigDecimal.ZERO);
-        BigDecimal remainingAmount = Objects.requireNonNullElse(invoice.getRemainingAmount(), BigDecimal.ZERO);
-
+        // Invoice fields -------------------------------------------------------------------------------
         ctx.setVariable("companyLogo", loadLogoAsBase64());
         ctx.setVariable("invoiceNumber", invoice.getCode());
-        ctx.setVariable("invoiceDate", invoice.getInvoiceDate() != null ? invoice.getInvoiceDate().format(DATE_FORMAT) : "N/A");
+        String invoiceDate = invoice.getInvoiceDate() != null ? invoice.getInvoiceDate().format(DATE_FORMAT) : "N/A";
+        ctx.setVariable("invoiceDate", invoiceDate);
         ctx.setVariable("dueDate", "N/A");
-        ctx.setVariable("targetType", invoice.getInvoiceType() != null ? invoice.getInvoiceType().name() : "");
-        ctx.setVariable("status", invoice.getStatus() != null ? invoice.getStatus().name() : "");
-
+        ctx.setVariable("targetType", invoice.getInvoiceType().name());
+        ctx.setVariable("status", invoice.getStatus().name());
+        BigDecimal amount = Objects.requireNonNullElse(invoice.getAmount(), BigDecimal.ZERO);
+        BigDecimal remaining = amount.subtract(Objects.requireNonNullElse(invoice.getAmountPaid(), BigDecimal.ZERO));
         ctx.setVariable("subtotal", amount);
         ctx.setVariable("totalAmount", amount);
-        ctx.setVariable("amountPaid", amountPaid);
-        ctx.setVariable("outstandingAmount", remainingAmount);
-        ctx.setVariable("paymentStatus", remainingAmount.compareTo(BigDecimal.ZERO) == 0 ? "Full & Final" : "Partial");
+        ctx.setVariable("amountPaid", Objects.requireNonNullElse(invoice.getAmountPaid(), BigDecimal.ZERO));
+        ctx.setVariable("outstandingAmount", remaining);
+        ctx.setVariable("paymentStatus", remaining.compareTo(BigDecimal.ZERO) == 0 ? "Full & Final" : "Partial");
         ctx.setVariable("discount", "0");
         ctx.setVariable("shipping", "0");
+        ctx.setVariable("taxAmount", "0");
+        ctx.setVariable("taxPercentage", "0");
 
-        // Client fields (null-safe)
-        var client = invoice.getClientId() != null
-                ? clientRepository.findByIdAndIsDeletedFalse(invoice.getClientId()).orElse(null)
-                : null;
-
+        // Client fields --------------------------------------------------------------------------------
+        Clients client = invoice.getClientId() == null ? null
+                : clientRepository.findByIdAndIsDeletedFalse(invoice.getClientId()).orElse(null);
         ctx.setVariable("clientName", client != null ? client.getName() : "");
         ctx.setVariable("clientAddress", client != null ? client.getBillingAddress() : "");
         ctx.setVariable("clientEmail", client != null ? client.getEmail() : "");
-        ctx.setVariable("clientGst", "N/A"); // adjust getter if named differently
+        ctx.setVariable("clientGst", "N/A");
 
-        // Change Order fields (null-safe corId)
-        var changeOrder = invoice.getCorId() != null
-                ? changeOrderRepository.findByIdAndIsDeletedFalse(invoice.getCorId()).orElse(null)
-                : null;
-
+        // Change order fields --------------------------------------------------------------------------
+        ChangeOrder changeOrder = invoice.getCorId() == null
+                ? null
+                : changeOrderRepository.findByIdAndIsDeletedFalse(invoice.getCorId()).orElse(null);
         ctx.setVariable("changeOrderNumber", changeOrder != null ? changeOrder.getCode() : "");
         ctx.setVariable("changeOrderAmount", changeOrder != null ? changeOrder.getAmount() : BigDecimal.ZERO);
 
-        // Project fields
-        var project = projectRepository
+        // Project fields -------------------------------------------------------------------------------
+        Project project = projectRepository
                 .findByIdAndIsDeletedFalse(invoice.getProjectId())
-                .orElseThrow(() -> new ResourceNotFoundException("Project", invoice.getProjectId().toString()));
-
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Project", invoice.getProjectId().toString()
+                ));
         ctx.setVariable("projectNumber", project.getCode());
         ctx.setVariable("projectName", project.getName());
         ctx.setVariable("contractAmount", project.getContractAmount());
 
-        // Target amount
+        ClientContact contact = clientContactRepository
+                .findByIdAndIsDeletedFalse(project.getClientContactId())
+                .orElse(null);
+        ctx.setVariable("contactName", contact != null ? contact.getName() : "");
+        ctx.setVariable("contactEmail", contact != null ? contact.getEmail() : "");
+
+        // Invoice target amount ------------------------------------------------------------------------
         BigDecimal targetAmount;
         if (invoice.getInvoiceType() == InvoiceType.BASE_CONTRACT) {
-            targetAmount = Objects.requireNonNullElse(project.getContractAmount(), BigDecimal.ZERO);
+            targetAmount = project.getContractAmount();
         } else {
             if (changeOrder == null) {
-                throw new ResourceNotFoundException("Change Order", String.valueOf(invoice.getCorId()));
+                throw new ResourceNotFoundException(
+                        "Change Order",
+                        String.valueOf(invoice.getCorId())
+                );
             }
-            targetAmount = Objects.requireNonNullElse(changeOrder.getAmount(), BigDecimal.ZERO);
+            targetAmount = changeOrder.getAmount();
         }
         ctx.setVariable("targetAmount", targetAmount);
 
-        // Previous invoices
-        List<Invoice> previousInvoices = invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
-                .stream()
-                .filter(i -> !i.getId().equals(invoice.getId()))
-                .filter(i -> i.getInvoiceType() == invoice.getInvoiceType())
-                .filter(i -> invoice.getInvoiceType() != InvoiceType.CHANGE_ORDER
-                        || Objects.equals(i.getCorId(), invoice.getCorId()))
-                .toList();
+        // Previous invoices for the same billing target (LOST ones were never really billed) -----------
+        List<Invoice> previousInvoices =
+                invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
+                        .stream()
+                        .filter(i -> !i.getId().equals(invoice.getId()))
+                        .filter(i -> i.getInvoiceType() == invoice.getInvoiceType())
+                        .filter(i -> i.getStatus() != InvoiceStatus.LOST)
+                        .filter(i ->
+                                invoice.getInvoiceType() != InvoiceType.CHANGE_ORDER
+                                        || Objects.equals(i.getCorId(), invoice.getCorId())
+                        )
+                        .toList();
 
         BigDecimal previousTotal = previousInvoices.stream()
                 .map(Invoice::getAmount)
@@ -136,79 +190,67 @@ public class PdfGenerationService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         BigDecimal invoicePercentage = BigDecimal.ZERO;
-        if (targetAmount.compareTo(BigDecimal.ZERO) > 0) {
-            invoicePercentage = amount
+        if (targetAmount != null && targetAmount.compareTo(BigDecimal.ZERO) > 0) {
+            invoicePercentage = invoice.getAmount()
                     .multiply(BigDecimal.valueOf(100))
                     .divide(targetAmount, 2, RoundingMode.HALF_UP);
         }
 
-        BigDecimal remainingToInvoice = targetAmount.subtract(previousTotal).subtract(amount);
+        BigDecimal remainingToInvoice = (targetAmount == null ? BigDecimal.ZERO : targetAmount)
+                .subtract(previousTotal)
+                .subtract(invoice.getAmount());
 
         ctx.setVariable("previousInvoices", previousInvoices);
         ctx.setVariable("previousTotal", previousTotal);
         ctx.setVariable("invoicePercentage", invoicePercentage);
         ctx.setVariable("remainingToInvoice", remainingToInvoice);
-        ctx.setVariable("totalBilledToDate", previousTotal.add(amount));
+        ctx.setVariable("totalBilledToDate", previousTotal.add(invoice.getAmount()));
 
-        // Payments
-        var allocations = Objects.requireNonNullElse(invoice.getAllocations(), Collections.<PaymentAllocation>emptyList());
-        var payments = allocations.stream().map(PaymentAllocation::getPayment).filter(Objects::nonNull).toList();
+        // Payments (reversed payments are soft-deleted and must not show up) --------------------------
+        var payments = invoice.getAllocations().stream()
+                .filter(a -> !a.isDeleted())
+                .map(PaymentAllocation::getPayment)
+                .filter(p -> !p.isDeleted())
+                .toList();
         ctx.setVariable("payments", payments);
 
-        // Company info
-        ctx.setVariable("companyName", "The Wize Company");
-        ctx.setVariable("companyAddress", "House No-54, Lane No. 4, Indraprasth Colony, Dehradun, Uttarakhand - 248001, IN");
-        ctx.setVariable("companyGst", "Your GST Number");
-        ctx.setVariable("companyEmail", "info@thewizecompany.com");
-        ctx.setVariable("companyPhone", "+91 XXXXXXXXXX");
+        // Company info (app.company.*) ------------------------------------------------------------------
+        AppProperties.Company company = appProperties.getCompany();
+        ctx.setVariable("companyName", company.getName());
+        ctx.setVariable("companyAddress", company.getAddress());
+        ctx.setVariable("companyGst", company.getGst());
+        ctx.setVariable("companyEmail", company.getEmail());
+        ctx.setVariable("companyPhone", company.getPhone());
 
         return renderToPdf(template.getContent(), ctx);
     }
 
     private String loadLogoAsBase64() {
-
         try {
-            ClassPathResource resource =
-                    new ClassPathResource("static/LOGO_01.png");
-
+            ClassPathResource resource = new ClassPathResource("static/LOGO_01.png");
             if (!resource.exists()) {
                 log.error("Company logo not found");
                 return "";
             }
-
             byte[] imageBytes = resource.getInputStream().readAllBytes();
-
-            return Base64.getEncoder()
-                    .encodeToString(imageBytes);
-
+            return Base64.getEncoder().encodeToString(imageBytes);
         } catch (IOException e) {
             log.error("Failed to load company logo", e);
             return "";
         }
     }
 
-    private byte[] renderToPdf(
-            String templateContent,
-            Context context) {
-
+    private byte[] renderToPdf(String templateContent, Context context) {
         try {
-            // STEP 1: Treat database HTML as an inline Thymeleaf template
-            StringTemplateResolver resolver = new StringTemplateResolver();
-            resolver.setTemplateMode(TemplateMode.HTML);
-            resolver.setCacheable(false);
-
-            SpringTemplateEngine inlineTemplateEngine = new SpringTemplateEngine();
-            inlineTemplateEngine.setTemplateResolver(resolver);
-
             String renderedHtml = inlineTemplateEngine.process(templateContent, context);
 
+            // Normalise whatever HTML the template author wrote into well-formed XHTML for the PDF renderer.
             Document document = Jsoup.parse(renderedHtml);
             document.outputSettings()
                     .syntax(Document.OutputSettings.Syntax.xml)
-                    .escapeMode(org.jsoup.nodes.Entities.EscapeMode.xhtml);
-
+                    .escapeMode(Entities.EscapeMode.xhtml);
             String xhtml = document.html();
-                // Step 2 : rendered HTML to PDF
+
             try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
                 PdfRendererBuilder builder = new PdfRendererBuilder();
                 builder.useFastMode();
@@ -217,10 +259,8 @@ public class PdfGenerationService {
                 builder.run();
                 return outputStream.toByteArray();
             }
-
         } catch (Exception e) {
             log.error("PDF generation failed: {}", e.getMessage(), e);
-
             throw new BusinessException(
                     "Failed to generate PDF: " + e.getMessage()
             );

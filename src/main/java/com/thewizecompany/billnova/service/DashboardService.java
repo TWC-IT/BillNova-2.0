@@ -48,7 +48,7 @@ public class DashboardService {
                 .totalInvoicedAmount(
                         invoiceRepository.getTotalInvoicedAmount()
                 )
-                .totalReceivedAmount(paymentRepository.findAll().stream().map(Payment::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add))
+                .totalReceivedAmount(paymentRepository.findAll().stream().filter(payment -> !payment.isDeleted()).map(Payment::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add))
                 .totalLostAmount(projectRepository.findAll().stream()
                         .filter(project -> !project.isDeleted())
                         .map(project -> projectService.getTotalLostAmount(project.getId()))
@@ -66,6 +66,7 @@ public class DashboardService {
 
         return recentPayments.stream()
                 .flatMap(payment -> payment.getAllocations().stream()
+                        .filter(allocation -> !allocation.isDeleted())
                         .map(allocation -> {
                             var invoice = allocation.getInvoice();
 
