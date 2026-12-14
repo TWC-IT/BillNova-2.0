@@ -5,6 +5,7 @@ import lombok.Getter;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 @Getter
@@ -15,4 +16,17 @@ public class PaymentResponse {
     private final BigDecimal amount;
     private final LocalDate paymentDate;
     private final String metaData;
+
+    private  final List<InvoicePaymentDetails> invoiceDetails;
+
+    @Getter
+    @Builder
+    public static class InvoicePaymentDetails {
+        private final String invoiceNumber;
+        private final String clientName;
+        private final String projectName;
+        private final BigDecimal allocatedAmount;
+    }
+
+
 }

@@ -17,6 +17,7 @@ import com.thewizecompany.billnova.repository.InvoiceRepository;
 import com.thewizecompany.billnova.repository.PaymentRepository;
 import com.thewizecompany.billnova.repository.ProjectRepository;
 import com.thewizecompany.billnova.responses.PageResponse;
+import com.thewizecompany.billnova.repository.ClientRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -38,6 +39,7 @@ public class PaymentService {
     private final ProjectRepository projectRepository;
     private final ChangeOrderRepository changeOrderRepository;
     private final SequenceService sequenceService;
+    private final ClientRepository clientRepository;
 
     @Transactional
     public PaymentResponse recordPayment(PaymentRequest request){
@@ -135,7 +137,29 @@ public class PaymentService {
                         .paymentDate(payment.getPaymentDate())
                         .amount(payment.getAmount())
                         .metaData(payment.getMetaData())
-                        .build())
+                        .invoiceDetails(payment.getAllocations().stream().map(
+                                allocation -> {
+                                    Invoice invoice = allocation.getInvoice();
+
+                                    String clientName = clientRepository.findByIdAndIsDeletedFalse(invoice.getClientId())
+                                            .map(client -> client.getName())
+                                            .orElse("Unknown Client");
+
+                                    String projectName = invoice.getProjectId() == null
+                                            ? "No Project"
+                                            :projectRepository
+                                            .findByIdAndIsDeletedFalse(invoice.getProjectId())
+                                            .map(project -> project.getName())
+                                            .orElse("Unknown Project");
+
+                                    return PaymentResponse.InvoicePaymentDetails.builder()
+                                            .invoiceNumber(invoice.getCode())
+                                            .projectName(projectName)
+                                            .clientName(clientName)
+                                            .allocatedAmount(allocation.getAllocatedAmount())
+                                            .build();
+                                }).toList()
+                        ).build())
         );
     }
 

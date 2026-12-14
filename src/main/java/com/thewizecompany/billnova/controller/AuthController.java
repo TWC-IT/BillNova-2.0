@@ -27,6 +27,7 @@ import java.time.Duration;
 @RequiredArgsConstructor
 public class AuthController {
 
+
     private final AuthService authService;
     private final AppProperties appProperties;
     private final Environment environment;

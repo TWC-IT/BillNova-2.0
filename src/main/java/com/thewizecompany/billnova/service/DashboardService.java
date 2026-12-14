@@ -90,6 +90,7 @@ public class DashboardService {
                                     .amount(allocation.getAllocatedAmount())
                                     .build();
                         }))
+                .sorted()
                 .toList();
     }
 }
