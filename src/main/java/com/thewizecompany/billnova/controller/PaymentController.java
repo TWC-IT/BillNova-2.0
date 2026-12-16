@@ -7,9 +7,9 @@ import com.thewizecompany.billnova.responses.PageResponse;
 import com.thewizecompany.billnova.service.PaymentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
+import com.thewizecompany.billnova.util.PageableFactory;
+import java.util.Set;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -49,11 +49,9 @@ public class PaymentController {
             @RequestParam(defaultValue = "createdAt") String sortBy,
             @RequestParam(defaultValue = "desc") String sortDir
     ){
-        Sort sort = sortDir.equalsIgnoreCase("asc") ?
-                Sort.by(sortBy).ascending() :
-                Sort.by(sortBy).descending();
-
-        Pageable pageable = PageRequest.of(page, size, sort);
+        // The repository method already orders by paymentDate; only paging is taken from the client.
+        Pageable pageable = PageableFactory.of(
+                page, size, sortBy, sortDir, Set.of("createdAt", "paymentDate", "amount"), "createdAt");
 
         return ResponseEntity.ok(
                 ApiResponse.ok(paymentService.getAll(pageable))

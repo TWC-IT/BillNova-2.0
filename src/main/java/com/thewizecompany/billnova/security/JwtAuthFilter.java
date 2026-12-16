@@ -26,7 +26,6 @@ public class JwtAuthFilter extends OncePerRequestFilter {
 
     private static final String AUTH_HEADER = "Authorization";
     private static final String AUTH_PREFIX = "Bearer ";
-    private static final String BLACKLIST_PREFIX = "token:blacklist:";
 
     private final JwtUtil jwtUtil;
 

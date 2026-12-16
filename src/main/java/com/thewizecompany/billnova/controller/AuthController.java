@@ -27,6 +27,7 @@ import java.time.Duration;
 @RequiredArgsConstructor
 public class AuthController {
 
+
     private final AuthService authService;
     private final AppProperties appProperties;
     private final Environment environment;
@@ -57,7 +58,6 @@ public class AuthController {
 
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @AuthenticationPrincipal String username,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse
     ){
@@ -108,7 +108,8 @@ public class AuthController {
             @Valid @RequestBody ForgotPasswordRequest request){
         authService.forgotPassword(request);
 
-        return ResponseEntity.ok(ApiResponse.ok("Email sent to admin successful"));
+        return ResponseEntity.ok(ApiResponse.ok("If the account exists, the administrator has been notified" +
+                "    "));
     }
 
     @PostMapping("/reset-password")
@@ -135,6 +136,16 @@ public class AuthController {
         return userAgent.length() > 500 ? userAgent.substring(0, 500) : userAgent;
     }
 
+    private String cookieSameSite() {
+        return appProperties.getSecurity().getCookie().getSameSite();
+    }
+
+    /** Browsers reject SameSite=None cookies that are not Secure. */
+    private boolean cookieSecure() {
+        return isProductionEnvironment()
+                || appProperties.getSecurity().getCookie().isSameSiteNone();
+    }
+
     private boolean isProductionEnvironment(){
         return environment.acceptsProfiles(Profiles.of("prod"));
     }
@@ -154,12 +165,11 @@ public class AuthController {
 
     //Cookie Helper Methods ..........................................................
     private ResponseCookie buildRefreshCookie(String refreshToken) {
-        boolean isProductionEnvironment = isProductionEnvironment();
         return ResponseCookie.from(REFRESH_COOKIE_NAME,
                 URLEncoder.encode(refreshToken, StandardCharsets.UTF_8))
                 .httpOnly(true)
-                .secure(isProductionEnvironment)
-                .sameSite("Lax")
+                .secure(cookieSecure())
+                .sameSite(cookieSameSite())
                 .path(REFRESH_COOKIE_PATH)
                 .maxAge(Duration.ofMillis(
                         appProperties.getSecurity()
@@ -182,8 +192,8 @@ public class AuthController {
     private ResponseCookie clearRefreshCookie() {
         return ResponseCookie.from(REFRESH_COOKIE_NAME, "")
                 .httpOnly(true)
-                .secure(isProductionEnvironment())
-                .sameSite("Lax")
+                .secure(cookieSecure())
+                .sameSite(cookieSameSite())
                 .path(REFRESH_COOKIE_PATH)
                 .maxAge(0)
                 .build();

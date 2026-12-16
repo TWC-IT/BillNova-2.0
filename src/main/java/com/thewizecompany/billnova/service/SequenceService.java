@@ -2,7 +2,7 @@ package com.thewizecompany.billnova.service;
 
 
 import com.thewizecompany.billnova.enums.SequenceType;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;

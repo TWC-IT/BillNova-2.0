@@ -26,13 +26,16 @@ public class AppProperties {
     private String resetEmail;
     @NotBlank(message = "Password Reset URL must be configured")
     private String passwordResetUrl;
+    private final Company company = new Company();
 
     @Getter
     @Setter
     public static class Security {
+        @Valid
         private final Jwt jwt = new Jwt();
         private final Cors cors = new Cors();
         private final RateLimit rateLimit = new RateLimit();
+        private final Cookie cookie = new Cookie();
 
         @Getter
         @Setter
@@ -62,7 +65,27 @@ public class AppProperties {
                 if(allowedOrigins == null || allowedOrigins.isBlank()) {
                     return List.of();
                 }
-                return List.of(allowedOrigins.split(","));
+                return java.util.Arrays.stream(allowedOrigins.split(","))
+                        .map(String::trim)
+                        .filter(o -> !o.isEmpty())
+                        .toList();
+            }
+        }
+
+        /**
+         * Refresh-token cookie attributes.
+         * "None" (forces Secure) is needed when the frontend and the API are on different SITES,
+         * e.g. app.example.com -> billnova.onrender.com: a Lax/Strict cookie is neither stored nor
+         * sent on cross-site XHR, so /auth/refresh would never receive it.
+         * "Lax" is right (and safer) when both are served from the same site.
+         */
+        @Getter
+        @Setter
+        public static class Cookie {
+            private String sameSite = "Lax";
+
+            public boolean isSameSiteNone() {
+                return "None".equalsIgnoreCase(sameSite);
             }
         }
 
@@ -70,10 +93,20 @@ public class AppProperties {
         @Setter
         public static class RateLimit {
             private int requestsPerMinute = 60;
-            private int maxLoginAttempts = 10;
+            private int maxLoginAttempts = 5;
         }
 
 
+    }
+
+    @Getter
+    @Setter
+    public static class Company {
+        private String name = "The Wize Company";
+        private String address = "";
+        private String gst = "";
+        private String email = "";
+        private String phone = "";
     }
 
     public ZoneId getZoneId() {return ZoneId.of(this.timezone);}

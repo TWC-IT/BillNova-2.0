@@ -17,6 +17,8 @@ import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Comparator;
+import java.time.LocalDate;
 
 @Service
 @RequiredArgsConstructor
@@ -48,7 +50,7 @@ public class DashboardService {
                 .totalInvoicedAmount(
                         invoiceRepository.getTotalInvoicedAmount()
                 )
-                .totalReceivedAmount(paymentRepository.findAll().stream().map(Payment::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add))
+                .totalReceivedAmount(paymentRepository.findAll().stream().filter(payment -> !payment.isDeleted()).map(Payment::getAmount).reduce(BigDecimal.ZERO,BigDecimal::add))
                 .totalLostAmount(projectRepository.findAll().stream()
                         .filter(project -> !project.isDeleted())
                         .map(project -> projectService.getTotalLostAmount(project.getId()))
@@ -66,6 +68,7 @@ public class DashboardService {
 
         return recentPayments.stream()
                 .flatMap(payment -> payment.getAllocations().stream()
+                        .filter(allocation -> !allocation.isDeleted())
                         .map(allocation -> {
                             var invoice = allocation.getInvoice();
 
@@ -89,6 +92,10 @@ public class DashboardService {
                                     .amount(allocation.getAllocatedAmount())
                                     .build();
                         }))
+                .sorted(Comparator
+                        .comparing(RecentPaymentResponse::getPaymentDate, Comparator.nullsLast(Comparator.<LocalDate>reverseOrder()))
+                        .thenComparing(RecentPaymentResponse::getPaymentReference, Comparator.nullsLast(Comparator.<String>reverseOrder())))
+                .limit(Math.clamp(size, 1, 50))
                 .toList();
     }
 }

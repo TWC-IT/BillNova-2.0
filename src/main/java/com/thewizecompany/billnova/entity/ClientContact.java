@@ -17,12 +17,6 @@ import java.util.UUID;
                         name = "idx_client_contacts_client_id",
                         columnList = "client_id"
                 )
-        },
-        uniqueConstraints = {
-                @UniqueConstraint(
-                        name = "uq_client_contacts_email",
-                        columnNames = "email"
-                )
         }
 )
 @Entity
@@ -41,8 +35,7 @@ public class ClientContact extends BaseEntity{
 
     @Column(
             name = "email",
-            nullable = false,
-            unique = true
+            nullable = false
     )
     private String email;
 

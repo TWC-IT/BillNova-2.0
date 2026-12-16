@@ -1,6 +1,5 @@
 package com.thewizecompany.billnova.service;
 
-
 import com.thewizecompany.billnova.dto.CreateTemplateRequest;
 import com.thewizecompany.billnova.dto.TemplateResponse;
 import com.thewizecompany.billnova.dto.UpdateTemplateRequest;
@@ -14,84 +13,91 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class TemplateService {
+
     private final TemplateRepository templateRepository;
 
     @Transactional
     public TemplateResponse create(CreateTemplateRequest request) {
-        if (templateRepository.existsByIsDeletedFalseAndNameIgnoreCase(request.getTemplateName())){
+        String name = request.getTemplateName().trim();
+        if (templateRepository.existsByIsDeletedFalseAndNameIgnoreCase(name)){
             throw new DuplicateResourceException("Template already exists");
         }
+
         if(request.isSetAsDefault()){
             templateRepository.demoteCurrentDefault();
         }
+
         Template template = Template.builder()
-                .name(request.getTemplateName().trim().toLowerCase(Locale.ROOT))
+                .name(name)
                 .content(request.getContent())
                 .isDefault(request.isSetAsDefault())
                 .build();
-        templateRepository.save(template);
 
-        return TemplateResponse.builder()
-                .id(template.getId())
-                .name(template.getName())
-                .isDefault(template.isDefault())
-                .content(template.getContent())
-                .build();
+        Template saved = templateRepository.save(template);
+        return toResponse(saved, true);
     }
 
     @Transactional
     public TemplateResponse update(UUID id, UpdateTemplateRequest request) {
         Template template = templateRepository.findByIdAndIsDeletedFalse(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Template not found with id: ",  id.toString()));
+                .orElseThrow(() -> new ResourceNotFoundException("Template", id.toString()));
 
-        if(!request.getTemplateName().isBlank()){
-            if (templateRepository.existsByIsDeletedFalseAndNameIgnoreCase(request.getTemplateName())){
+        String newName = null;
+        if (request.getTemplateName() != null && !request.getTemplateName().isBlank()) {
+            newName = request.getTemplateName().trim();
+            boolean renamed = !newName.equalsIgnoreCase(template.getName());
+            if (renamed && templateRepository.existsByIsDeletedFalseAndNameIgnoreCase(newName)) {
                 throw new DuplicateResourceException("Template already exists");
             }
-            template.setName(request.getTemplateName().trim().toLowerCase(Locale.ROOT));
         }
-        if(!request.getContent().isBlank()){
-            template.setContent(request.getContent().trim());
-        }
-        if (request.isDefault()){
+
+        boolean makeDefault = request.isDefault() && !template.isDefault();
+        if (makeDefault) {
+            // clearAutomatically=true detaches everything loaded so far, so reload before modifying.
             templateRepository.demoteCurrentDefault();
+            template = templateRepository.findByIdAndIsDeletedFalse(id)
+                    .orElseThrow(() -> new ResourceNotFoundException("Template", id.toString()));
             template.setDefault(true);
         }
-        templateRepository.save(template);
-        return TemplateResponse.builder()
-                .id(template.getId())
-                .name(template.getName())
-                .isDefault(template.isDefault())
-                .content(template.getContent())
-                .build();
+        if (newName != null) {
+            template.setName(newName);
+        }
+        if (request.getContent() != null && !request.getContent().isBlank()) {
+            // Never change the case: the content is a Thymeleaf template and variable names are case-sensitive.
+            template.setContent(request.getContent());
+        }
+
+        Template saved = templateRepository.save(template);
+        return toResponse(saved, true);
     }
 
     @Transactional
     public void delete(UUID id) {
         Template template = templateRepository.findByIdAndIsDeletedFalse(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Template not found with id: ",  id.toString()));
-
+                .orElseThrow(() -> new ResourceNotFoundException("Template", id.toString()));
         template.markDeleted();
         templateRepository.save(template);
     }
 
     @Transactional(readOnly = true)
     public List<TemplateResponse> getAll() {
-        List<Template> templates = templateRepository.findAllByIsDeletedFalse();
+        return templateRepository.findAllByIsDeletedFalse().stream()
+                .map(template -> toResponse(template, false))
+                .toList();
+    }
 
-        return templates.stream().map(
-                        template -> TemplateResponse.builder()
-                                .id(template.getId())
-                                .name(template.getName())
-                                .isDefault(template.isDefault())
-                                .build()
-        ).toList();
+    private TemplateResponse toResponse(Template template, boolean withContent) {
+        return TemplateResponse.builder()
+                .id(template.getId())
+                .name(template.getName())
+                .isDefault(template.isDefault())
+                .content(withContent ? template.getContent() : null)
+                .build();
     }
 }

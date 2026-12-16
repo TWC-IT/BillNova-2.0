@@ -1,7 +1,7 @@
 spring:
-  dotenv:
-    filename:
-      .env
+  config:
+    # Loads .env for local runs when the file exists (ignored in prod containers that use real env vars)
+    import: optional:file:.env[.properties]
   application:
     name: Billnova
 
@@ -59,22 +59,23 @@ spring:
 #  cache:
 #    type: redis
 
-  server:
-    error:
-      whitelabel:
-        enabled: false
-    port: ${SERVER_PORT:8080}
-    servlet:
-      context-path: /
-    compression:
-      enabled: true
-      min-response-size: 2048
-      mime-types:
-        - application/json
-        - text/plain
-    shutdown: graceful
-    tomcat:
-      connection-timeout: 20s
+# ── SERVER (must be top level: it was nested under spring: and silently ignored) ──
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  error:
+    whitelabel:
+      enabled: false
+  servlet:
+    context-path: /
+  compression:
+    enabled: true
+    min-response-size: 2048
+    mime-types:
+      - application/json
+      - text/plain
+  tomcat:
+    connection-timeout: 20s
 
 # ── LOGGING ──────────────────────────────────────────────────
 logging:
@@ -103,8 +104,6 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
-  server:
-    shutdown-timeout: 30s
 
 # ── SPRINGDOC (Swagger UI) ───────────────────────────────────
 springdoc:
@@ -134,24 +133,22 @@ app:
       refresh-token-expiry-ms: ${JWT_REFRESH_EXPIRY_MS:604800000}
     cors:
       allowed-origins: ${CORS_ALLOWED_ORIGINS}
+    cookie:
+      # "None" for a frontend on a different site than the API (forces Secure),
+      # "Lax" when both share a site (e.g. API behind the frontend's /api proxy).
+      same-site: ${COOKIE_SAME_SITE:Lax}
     rate-limit:
       # Requests per minute per IP
       requests-per-minute: ${RATE_LIMIT_RPM:60}
-      # Max login attempts before lockout
+      # Failed logins before the account is locked for 30 minutes
       max-login-attempts: ${MAX_LOGIN_ATTEMPTS:5}
-      # Max pin login attempts before lockout (lockout lasts 30 minutes)
-  reset-email: gaurshaurya60@gmail.com
-  password-reset-url: http://localhost:5173
-
-
-
-
-
-
-
-
-
-
-
-
-
+  # Admin mailbox that receives password-reset requests
+  reset-email: ${APP_RESET_EMAIL:gaurshaurya60@gmail.com}
+  # Frontend page that handles ?token=...
+  password-reset-url: ${APP_PASSWORD_RESET_URL:http://localhost:5173}
+  company:
+    name: ${COMPANY_NAME:The Wize Company}
+    address: ${COMPANY_ADDRESS:House No-54, Lane No. 4, Indraprasth Colony, Dehradun, Uttarakhand - 248001, IN}
+    gst: ${COMPANY_GST:}
+    email: ${COMPANY_EMAIL:info@thewizecompany.com}
+    phone: ${COMPANY_PHONE:}

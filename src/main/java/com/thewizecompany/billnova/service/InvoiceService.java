@@ -25,15 +25,21 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Year;
-import java.util.Objects;
-import java.util.UUID;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @Slf4j
 @RequiredArgsConstructor
 public class InvoiceService {
+    private static final Set<InvoiceStatus> INVOICED_STATUSES =
+            Set.of(InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.PAID);
+
     private final InvoiceRepository invoiceRepository;
     private final ClientRepository clientRepository;
     private final ProjectRepository projectRepository;
@@ -43,7 +49,11 @@ public class InvoiceService {
     @Transactional
     public InvoiceResponse create(CreateInvoiceRequest request) {
         Project project = projectRepository.findByIdAndIsDeletedFalse(request.getProjectId())
-                .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", request.getProjectId().toString()));
+                .orElseThrow(() -> new ResourceNotFoundException("Project", request.getProjectId().toString()));
+
+        if (project.getStatus() == ProjectStatus.LOST) {
+            throw new BusinessException("Cannot invoice a lost project");
+        }
 
         ChangeOrder cor = null;
 
@@ -54,13 +64,16 @@ public class InvoiceService {
                 );
             }
             cor = changeOrderRepository.findByIdAndIsDeletedFalse(request.getChangeOrderId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Change order not found with id: ", request.getChangeOrderId().toString()));
+                    .orElseThrow(() -> new ResourceNotFoundException("Change Order", request.getChangeOrderId().toString()));
 
             if (!request.getProjectId().equals(cor.getProjectId())) {
                 throw new BusinessException("Change order does not belong to the same project");
             }
             if (cor.getStatus().equals(ChangeOrderStatus.DRAFT)) {
                 throw new BusinessException("Cannot invoice for draft change orders");
+            }
+            if (cor.getStatus().equals(ChangeOrderStatus.LOST)) {
+                throw new BusinessException("Cannot invoice for lost change orders");
             }
         }
         // Extracting target amount
@@ -69,7 +82,7 @@ public class InvoiceService {
         if (request.getPercentage() != null && request.getPercentage().compareTo(BigDecimal.ZERO) > 0) {
             finalAmount = targetAmount.multiply(request.getPercentage()).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
         } else if (request.getAmount() != null && request.getAmount().compareTo(BigDecimal.ZERO) > 0) {
-            finalAmount = request.getAmount();
+            finalAmount = request.getAmount().setScale(2, RoundingMode.HALF_UP);
         } else {
             throw new BusinessException("Must provide valid amount or percentage for invoicing");
         }
@@ -81,7 +94,7 @@ public class InvoiceService {
         if (newTotalInvoiced.compareTo(targetAmount) > 0) {
             BigDecimal remaining = targetAmount.subtract(alreadyInvoiced);
             throw new BusinessException(
-                    "Overbilling, invoice amount cannot exceed Project/Change Order amount"
+                    "Overbilling, invoice amount cannot exceed Project/Change Order amount. Remaining: " + remaining
             );
         }
 
@@ -102,34 +115,20 @@ public class InvoiceService {
                 .build();
 
         Invoice saved = invoiceRepository.save(invoice);
+        syncChangeOrderInvoiced(saved);
+        refreshBillingStatus(saved);
 
-        projectRepository.save(project);
-
-        return InvoiceResponse.builder()
-                .id(saved.getId())
-                .invoiceDate(saved.getInvoiceDate())
-                .invoiceNumber(saved.getCode())
-                .amount(saved.getAmount())
-                .invoiceType(saved.getInvoiceType())
-                .status(saved.getStatus())
-                .projectId(saved.getProjectId())
-                .build();
+        return toResponse(saved, null, null);
     }
 
     @Transactional(readOnly = true)
     public InvoiceResponse getById(UUID invoiceId){
-        Invoice invoice = invoiceRepository.findByIdAndIsDeletedFalse(invoiceId)
-                .orElseThrow(() -> new ResourceNotFoundException("Invoice not found with id: ", invoiceId.toString()));
-
-        return InvoiceResponse.builder()
-                .id(invoice.getId())
-                .invoiceDate(invoice.getInvoiceDate())
-                .invoiceNumber(invoice.getCode())
-                .amount(invoice.getAmount())
-                .invoiceType(invoice.getInvoiceType())
-                .status(invoice.getStatus())
-                .projectId(invoice.getProjectId())
-                .build();
+        Invoice invoice = findInvoice(invoiceId);
+        String projectName = projectRepository.findByIdAndIsDeletedFalse(invoice.getProjectId())
+                .map(Project::getName).orElse(null);
+        String clientName = clientRepository.findByIdAndIsDeletedFalse(invoice.getClientId())
+                .map(Clients::getName).orElse(null);
+        return toResponse(invoice, projectName, clientName);
     }
 
     @Transactional(readOnly = true)
@@ -137,46 +136,40 @@ public class InvoiceService {
             String search, String status, UUID clientId, UUID projectId, Pageable pageable
     ){
         Page<Invoice> page = invoiceRepository.getAll(
-                search,
-                status,
+                escapeLike(blankToNull(search)),
+                blankToNull(status),
                 clientId != null ? clientId.toString() : null,
                 projectId != null ? projectId.toString() : null,
+                // Sorting is fixed inside the native query (invoice_date DESC); a Sort here would be appended to the SQL.
                 PageRequest.of(pageable.getPageNumber(), pageable.getPageSize())
         );
 
+        // One lookup per page instead of two per row.
+        Map<UUID, String> projectNames = projectRepository
+                .findAllById(page.stream().map(Invoice::getProjectId).collect(Collectors.toSet()))
+                .stream().filter(p -> !p.isDeleted())
+                .collect(Collectors.toMap(Project::getId, Project::getName));
+        Map<UUID, String> clientNames = clientRepository
+                .findAllById(page.stream().map(Invoice::getClientId).collect(Collectors.toSet()))
+                .stream().filter(c -> !c.isDeleted())
+                .collect(Collectors.toMap(Clients::getId, Clients::getName));
+
         return PageResponse.from(
-                page.map(invoice -> {
-                    String projectName = projectRepository
-                            .findByIdAndIsDeletedFalse(invoice.getProjectId())
-                            .map(Project::getName)
-                            .orElse("Unnamed Project");
-
-                    String clientName = clientRepository
-                            .findByIdAndIsDeletedFalse(invoice.getClientId())
-                            .map(Clients::getName)
-                            .orElse("-");
-
-                    return InvoiceResponse.builder()
-                            .id(invoice.getId())
-                            .invoiceDate(invoice.getInvoiceDate())
-                            .invoiceNumber(invoice.getCode())
-                            .amount(invoice.getAmount())
-                            .invoiceType(invoice.getInvoiceType())
-                            .status(invoice.getStatus())
-                            .projectId(invoice.getProjectId())
-                            .projectName(projectName)
-                            .clientName(clientName)
-                            .build();
-                })
+                page.map(invoice -> toResponse(
+                        invoice,
+                        projectNames.getOrDefault(invoice.getProjectId(), "Unnamed Project"),
+                        clientNames.getOrDefault(invoice.getClientId(), "-")))
         );
     }
 
+    /** Billing already booked against the same target. LOST invoices release their amount. */
     private BigDecimal getAlreadyInvoiced(Project project, InvoiceType invoiceType, ChangeOrder cor){
         return invoiceRepository.findByProjectIdAndIsDeletedFalse(project.getId())
                 .stream().filter(i -> i.getInvoiceType().equals(invoiceType))
+                .filter(i -> i.getStatus() != InvoiceStatus.LOST)
                 .filter(i -> {
                     if(invoiceType.equals(InvoiceType.CHANGE_ORDER)){
-                        return cor.getId() != null && cor.getId().equals(i.getCorId());
+                        return cor != null && cor.getId() != null && cor.getId().equals(i.getCorId());
                     }
                     return true;
                 })
@@ -186,19 +179,18 @@ public class InvoiceService {
 
     @Transactional
     public InvoiceResponse update(UUID invoiceId, UpdateInvoiceRequest request){
-        Invoice invoice = invoiceRepository.findByIdAndIsDeletedFalse(invoiceId)
-                .orElseThrow(() -> new ResourceNotFoundException("Invoice not found with id: ", invoiceId.toString()));
+        Invoice invoice = findInvoice(invoiceId);
 
         if (invoice.getStatus().equals(InvoiceStatus.PAID) || invoice.getStatus().equals(InvoiceStatus.PARTIALLY_PAID)) {
             throw new BusinessException("Invoice have payments, cannot update");
         }
 
         if(invoice.getStatus().equals(InvoiceStatus.LOST)){
-            throw new IllegalArgumentException("Cannot update Lost invoices");
+            throw new BusinessException("Cannot update Lost invoices");
         }
         BigDecimal newSubTotal = null;
         if(request.getAmount() != null && request.getAmount().compareTo(BigDecimal.ZERO) > 0){
-            newSubTotal = request.getAmount();
+            newSubTotal = request.getAmount().setScale(2, RoundingMode.HALF_UP);
         } else if(request.getPercentage() != null && request.getPercentage().compareTo(BigDecimal.ZERO) > 0){
             BigDecimal targetAmount = resolveTargetAmount(invoice);
             newSubTotal = targetAmount.multiply(request.getPercentage()).divide(BigDecimal.valueOf(100),2,RoundingMode.HALF_UP);
@@ -208,8 +200,9 @@ public class InvoiceService {
             BigDecimal otherInvoicesTotal = invoiceRepository.findByProjectIdAndIsDeletedFalse(
                     invoice.getProjectId()
             ).stream().filter(i -> !i.getId().equals(invoiceId)
-            && i.getInvoiceType() == invoice.getInvoiceType()
-            && isSameTarget(i, invoice))
+                            && i.getInvoiceType() == invoice.getInvoiceType()
+                            && i.getStatus() != InvoiceStatus.LOST
+                            && isSameTarget(i, invoice))
                     .map(Invoice::getAmount)
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
 
@@ -224,46 +217,30 @@ public class InvoiceService {
 
             BillingStatus newBillingStatus = newTotal.compareTo(targetAmount) == 0 ? BillingStatus.FULL_AND_FINAL : BillingStatus.PARTIAL;
             invoice.setBillingStatus(newBillingStatus);
+            // An edited amount has to be re-issued.
             invoice.setStatus(InvoiceStatus.DRAFT);
         }
-        // handle draft to isssue
-        if(invoice.getStatus().equals(InvoiceStatus.DRAFT ) && request.getStatus().equals(InvoiceStatus.ISSUED)){
+        if (request.getInvoiceDate() != null) {
+            invoice.setInvoiceDate(request.getInvoiceDate());
+        }
+        // handle draft to issue
+        if(invoice.getStatus().equals(InvoiceStatus.DRAFT) && InvoiceStatus.ISSUED.equals(request.getStatus())){
             invoice.setStatus(InvoiceStatus.ISSUED);
         }
 
-        invoiceRepository.save(invoice);
-        // Recalculate project invoiced amount
-        BigDecimal totalInvoiced = invoiceRepository
-                .findByProjectIdAndIsDeletedFalse(invoice.getProjectId())
-                .stream()
-                .filter(i ->
-                        i.getStatus() == InvoiceStatus.ISSUED ||
-                                i.getStatus() == InvoiceStatus.PARTIALLY_PAID ||
-                                i.getStatus() == InvoiceStatus.PAID
-                )
-                .map(Invoice::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
+        Invoice saved = invoiceRepository.save(invoice);
+        syncChangeOrderInvoiced(saved);
+        refreshBillingStatus(saved);
 
         log.info("Invoice {} updated with status {}",
-                invoice.getCode(), invoice.getStatus());
+                saved.getCode(), saved.getStatus());
 
-        return InvoiceResponse.builder()
-                .id(invoice.getId())
-                .invoiceDate(invoice.getInvoiceDate())
-                .invoiceNumber(invoice.getCode())
-                .amount(invoice.getAmount())
-                .invoiceType(invoice.getInvoiceType())
-                .status(invoice.getStatus())
-                .projectId(invoice.getProjectId())
-                .build();
-
+        return toResponse(saved, null, null);
     }
 
     @Transactional
     public void delete(UUID invoiceId){
-        Invoice invoice = invoiceRepository.findByIdAndIsDeletedFalse(invoiceId)
-                .orElseThrow(() -> new ResourceNotFoundException("Invoice not found with Id: ", invoiceId.toString()));
+        Invoice invoice = findInvoice(invoiceId);
 
         if (invoice.getStatus().equals(InvoiceStatus.PAID)){
             throw new BusinessException("Invoice already paid cannot delete.");
@@ -272,14 +249,20 @@ public class InvoiceService {
             throw new BusinessException("Invoice has payments, try marking as lost.");
         }
 
+        // A LOST invoice may still carry payments; deleting it would orphan them and skew every received total.
+        if (invoice.getAllocations().stream().anyMatch(allocation -> !allocation.isDeleted())) {
+            throw new BusinessException("Invoice has payments recorded. Reverse the payments first or keep it as lost.");
+        }
+
         invoice.markDeleted();
-        invoiceRepository.save(invoice);
+        Invoice saved = invoiceRepository.save(invoice);
+        syncChangeOrderInvoiced(saved);
+        refreshBillingStatus(saved);
     }
 
     @Transactional
     public InvoiceResponse markLost(UUID invoiceId){
-        Invoice invoice = invoiceRepository.findByIdAndIsDeletedFalse(invoiceId)
-                .orElseThrow(() -> new ResourceNotFoundException("Invoice not found with id: ", invoiceId.toString()));
+        Invoice invoice = findInvoice(invoiceId);
 
         if (invoice.getStatus().equals(InvoiceStatus.PAID)){
             throw new BusinessException("Invoice already paid.");
@@ -288,19 +271,95 @@ public class InvoiceService {
             throw new BusinessException("Invoice already lost");
         }
         invoice.setStatus(InvoiceStatus.LOST);
-        invoiceRepository.save(invoice);
-        log.info("Invoice {} marked lost", invoice.getCode());
+        Invoice saved = invoiceRepository.save(invoice);
+        syncChangeOrderInvoiced(saved);
+        refreshBillingStatus(saved);
+        log.info("Invoice {} marked lost", saved.getCode());
+        return toResponse(saved, null, null);
+    }
+
+    // Helpers -----------------------------------------------------------------------------------------------
+
+    private Invoice findInvoice(UUID invoiceId) {
+        return invoiceRepository.findByIdAndIsDeletedFalse(invoiceId)
+                .orElseThrow(() -> new ResourceNotFoundException("Invoice", invoiceId.toString()));
+    }
+
+    /** ChangeOrder.invoicedAmount used to stay 0 forever; recompute it from the live invoices. */
+    private void syncChangeOrderInvoiced(Invoice invoice) {
+        if (invoice.getCorId() == null) {
+            return;
+        }
+        changeOrderRepository.findByIdAndIsDeletedFalse(invoice.getCorId()).ifPresent(cor -> {
+            BigDecimal invoiced = invoiceRepository.findByProjectIdAndIsDeletedFalse(invoice.getProjectId())
+                    .stream()
+                    .filter(i -> Objects.equals(i.getCorId(), cor.getId()))
+                    .filter(i -> INVOICED_STATUSES.contains(i.getStatus()))
+                    .map(Invoice::getAmount)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            cor.setInvoicedAmount(invoiced);
+            changeOrderRepository.save(cor);
+        });
+    }
+
+    private InvoiceResponse toResponse(Invoice invoice, String projectName, String clientName) {
         return InvoiceResponse.builder()
                 .id(invoice.getId())
                 .invoiceDate(invoice.getInvoiceDate())
                 .invoiceNumber(invoice.getCode())
                 .amount(invoice.getAmount())
+                .amountPaid(invoice.getAmountPaid())
+                .remainingAmount(invoice.getRemainingAmount())
+                .billingStatus(invoice.getBillingStatus())
                 .invoiceType(invoice.getInvoiceType())
                 .status(invoice.getStatus())
                 .projectId(invoice.getProjectId())
+                .clientId(invoice.getClientId())
+                .changeOrderId(invoice.getCorId())
+                .projectName(projectName)
+                .clientName(clientName)
                 .build();
     }
 
+    /**
+     * billingStatus used to be written once at creation and never revisited, so deleting or losing a sibling invoice left
+     * a stale FULL_AND_FINAL behind. It is recalculated for the whole billing target after every change:
+     * the latest live invoice is FULL_AND_FINAL only when the live invoices add up to the target.
+     */
+    private void refreshBillingStatus(Invoice anchor) {
+        BigDecimal target;
+        try {
+            target = resolveTargetAmount(anchor);
+        } catch (ResourceNotFoundException e) {
+            return;
+        }
+        List<Invoice> group = invoiceRepository.findByProjectIdAndIsDeletedFalse(anchor.getProjectId()).stream()
+                .filter(i -> i.getInvoiceType() == anchor.getInvoiceType())
+                .filter(i -> i.getStatus() != InvoiceStatus.LOST)
+                .filter(i -> anchor.getInvoiceType() == InvoiceType.BASE_CONTRACT
+                        || Objects.equals(i.getCorId(), anchor.getCorId()))
+                .sorted(Comparator.comparing(Invoice::getCreatedAt, Comparator.nullsFirst(Comparator.<Instant>naturalOrder())))
+                .toList();
+        BigDecimal total = group.stream().map(Invoice::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        boolean complete = !group.isEmpty() && total.compareTo(target) == 0;
+        for (int i = 0; i < group.size(); i++) {
+            Invoice invoice = group.get(i);
+            BillingStatus wanted = complete && i == group.size() - 1 ? BillingStatus.FULL_AND_FINAL : BillingStatus.PARTIAL;
+            if (invoice.getBillingStatus() != wanted) {
+                invoice.setBillingStatus(wanted);
+                invoiceRepository.save(invoice);
+            }
+        }
+    }
+
+    /** '%' and '_' typed by the user are literals, not wildcards (Postgres LIKE escapes with a backslash by default). */
+    private String escapeLike(String value) {
+        return value == null ? null : value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
 
     private boolean isSameTarget(Invoice a, Invoice b) {
         if (a.getInvoiceType() == InvoiceType.BASE_CONTRACT) {
@@ -323,14 +382,14 @@ public class InvoiceService {
                     invoice.getProjectId()
             ).map(Project::getContractAmount)
                     .orElseThrow(() -> new ResourceNotFoundException(
-                            "Project not found by id: ", invoice.getProjectId().toString()
+                            "Project", invoice.getProjectId().toString()
                     ));
         }
 
         return changeOrderRepository.findByIdAndIsDeletedFalse(
                 invoice.getCorId()
         ).map(ChangeOrder::getAmount)
-                .orElseThrow(() -> new ResourceNotFoundException("Change order not found with id: ", invoice.getCorId().toString()));
+                .orElseThrow(() -> new ResourceNotFoundException("Change Order", String.valueOf(invoice.getCorId())));
     }
 
     private BigDecimal extractTargetAmount(Project project, ChangeOrder cor, InvoiceType invoiceType){
@@ -352,5 +411,61 @@ public class InvoiceService {
                 SequenceType.INVOICE, year
         );
         return String.format("INV-%d-%03d", year, sequence);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportCsv(
+            String search,
+            String status,
+            UUID clientId,
+            UUID projectId,
+            LocalDate start,
+            LocalDate end
+    ){
+        List<Invoice> invoices = invoiceRepository.getAllForExport(
+                search,
+                status,
+                clientId !=null ? clientId.toString() : null,
+                projectId !=null ? projectId.toString() : null,
+                start,
+                end
+        );
+        StringBuilder csv = new StringBuilder("\uFEFF");
+
+        csv.append("Invoice Number , Client Name , Project Name,")
+                .append("Invoice Date, Invoice Type, Invoice Amount, ")
+                .append("Amount Paid, Balance Due, Invoice Status\r\n ");
+
+        for (Invoice invoice : invoices) {
+
+            String  clientName = clientRepository.findByIdAndIsDeletedFalse(invoice.getClientId()).map(Clients::getName)
+                    .orElse("-");
+            String  projectName = projectRepository.findByIdAndIsDeletedFalse(invoice.getProjectId()).map(Project::getName)
+                    .orElse("Unnamed Project");
+
+            csv.append(csvEscape(invoice.getCode())).append(",")
+                    .append(csvEscape(clientName)).append(",")
+                    .append(csvEscape(projectName)).append(",")
+                    .append(csvEscape(String.valueOf(invoice.getInvoiceDate()))).append(",")
+                    .append(csvEscape(String.valueOf(invoice.getInvoiceType()))).append(",")
+                    .append(invoice.getAmount().toPlainString()).append(",")
+                    .append(invoice.getAmountPaid().toPlainString()).append(",")
+                    .append(invoice.getRemainingAmount().toPlainString()).append(",")
+                    .append(csvEscape(String.valueOf(invoice.getStatus())))
+                    .append("\r\n");
+        }
+        return csv.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private String csvEscape(String value){
+        if(value == null){
+            return "";
+        }
+        // Protected spreadsheet users fron csv formula injuction
+
+        if(value.matches("^[\\s]*[=+@].*")|| value.matches("^[\\s]*-.*")){
+            value = "'"+value;
+        }
+        return "\""+value.replace("\"","\"\"")+"\"";
     }
 }

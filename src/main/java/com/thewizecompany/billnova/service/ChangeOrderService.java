@@ -1,7 +1,5 @@
 package com.thewizecompany.billnova.service;
 
-
-
 import com.thewizecompany.billnova.dto.ChangeOrderResponse;
 import com.thewizecompany.billnova.dto.CreateChangeOrderRequest;
 import com.thewizecompany.billnova.dto.UpdateChangeOrderRequest;
@@ -9,21 +7,21 @@ import com.thewizecompany.billnova.entity.ChangeOrder;
 import com.thewizecompany.billnova.entity.Project;
 import com.thewizecompany.billnova.enums.ChangeOrderStatus;
 import com.thewizecompany.billnova.enums.ProjectStatus;
-import com.thewizecompany.billnova.enums.SequenceType;
+import com.thewizecompany.billnova.exception.BusinessException;
 import com.thewizecompany.billnova.exception.ResourceNotFoundException;
 import com.thewizecompany.billnova.repository.ChangeOrderRepository;
+import com.thewizecompany.billnova.repository.InvoiceRepository;
 import com.thewizecompany.billnova.repository.ProjectRepository;
 import com.thewizecompany.billnova.responses.PageResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Locale;
+import java.math.BigDecimal;
 import java.util.UUID;
 
 @Slf4j
@@ -32,33 +30,102 @@ import java.util.UUID;
 public class ChangeOrderService {
     private final ChangeOrderRepository changeOrderRepository;
     private final ProjectRepository projectRepository;
+    private final InvoiceRepository invoiceRepository;
     private final JdbcTemplate jdbcTemplate;
 
     @Transactional
     public ChangeOrderResponse create(CreateChangeOrderRequest request) {
-        Project project = projectRepository.findByIdAndIsDeletedFalse(request.getProjectId())
-                .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", request.getProjectId().toString()));
+        Project project = findProject(request.getProjectId());
 
         if (project.getStatus().equals(ProjectStatus.LOST)) {
-            throw new IllegalArgumentException("Project is already lost");
+            throw new BusinessException("Project is already lost");
         }
         ChangeOrder changeOrder = ChangeOrder.builder()
                 .code(generateCode(project.getCode(), project.getId()))
                 .status(ChangeOrderStatus.DRAFT)
                 .amount(request.getAmount())
                 .projectId(request.getProjectId())
-                .metaData(request.getDescription().trim().toLowerCase(Locale.ROOT))
+                .metaData(request.getDescription() == null ? null : request.getDescription().trim())
                 .build();
-        changeOrderRepository.save(changeOrder);
-        if (!changeOrder.getStatus().equals(ChangeOrderStatus.DRAFT)) {
-            project.setTotalAmount(project.getTotalAmount().add(changeOrder.getAmount()));
+        // A DRAFT change order is not part of the project total until it is issued.
+        ChangeOrder saved = changeOrderRepository.save(changeOrder);
+
+        return toResponse(saved);
+    }
+
+    @Transactional
+    public void delete(UUID id) {
+        ChangeOrder cor = findChangeOrder(id);
+        if (cor.getStatus().equals(ChangeOrderStatus.PAID)) {
+            throw new BusinessException("Change Order is already paid");
+        }
+        if (invoiceRepository.existsByCorIdAndIsDeletedFalse(id)) {
+            throw new BusinessException("Change Order has invoices and cannot be deleted");
+        }
+        // Only issued change orders were ever added to the project total.
+        if (cor.getStatus().equals(ChangeOrderStatus.ISSUED)) {
+            Project project = findProject(cor.getProjectId());
+            project.setTotalAmount(nz(project.getTotalAmount()).subtract(cor.getAmount()));
+            projectRepository.save(project);
+        }
+        // Soft delete only. The previous hard delete() cascaded (FK ON DELETE CASCADE) into invoices and payments.
+        cor.markDeleted();
+        changeOrderRepository.save(cor);
+    }
+
+    @Transactional
+    public ChangeOrderResponse update(UUID id, UpdateChangeOrderRequest request){
+        ChangeOrder cor = findChangeOrder(id);
+        if (cor.getStatus().equals(ChangeOrderStatus.ISSUED) || cor.getStatus().equals(ChangeOrderStatus.PAID)) {
+            throw new BusinessException("Change Order is already issued");
+        }
+        if (cor.getStatus().equals(ChangeOrderStatus.LOST)) {
+            throw new BusinessException("Change Order is lost and cannot be updated");
+        }
+        if (request.getAmount() != null) {
+            cor.setAmount(request.getAmount());
+        }
+        if (request.getDescription() != null && !request.getDescription().isBlank()) {
+            cor.setMetaData(request.getDescription().trim());
         }
 
-        projectRepository.save(project);
+        // Draft -> issued is the only allowed transition. This is where the amount joins the project total.
+        if (request.getStatus() != null && request.getStatus() != cor.getStatus()) {
+            if (request.getStatus() != ChangeOrderStatus.ISSUED) {
+                throw new BusinessException("Only Draft Change Orders can be issued");
+            }
+            cor.setStatus(ChangeOrderStatus.ISSUED);
+            Project project = findProject(cor.getProjectId());
+            project.setTotalAmount(nz(project.getTotalAmount()).add(cor.getAmount()));
+            projectRepository.save(project);
+        }
+        ChangeOrder saved = changeOrderRepository.save(cor);
+        return toResponse(saved);
+    }
 
+    @Transactional(readOnly = true)
+    public PageResponse<ChangeOrderResponse> getAllByProjectId(Pageable pageable, UUID projectId) {
+        findProject(projectId);
+        Page<ChangeOrder> page = changeOrderRepository.findAllByProjectIdAndIsDeletedFalse(projectId, pageable);
+        return PageResponse.from(page.map(this::toResponse));
+    }
+
+    private Project findProject(UUID projectId) {
+        return projectRepository.findByIdAndIsDeletedFalse(projectId)
+                .orElseThrow(() -> new ResourceNotFoundException("Project", projectId.toString()));
+    }
+
+    private ChangeOrder findChangeOrder(UUID id) {
+        return changeOrderRepository.findByIdAndIsDeletedFalse(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Change Order", id.toString()));
+    }
+
+    private ChangeOrderResponse toResponse(ChangeOrder changeOrder) {
         return ChangeOrderResponse.builder()
                 .id(changeOrder.getId())
+                .projectId(changeOrder.getProjectId())
                 .code(changeOrder.getCode())
+                .status(changeOrder.getStatus())
                 .description(changeOrder.getMetaData())
                 .amount(changeOrder.getAmount())
                 .invoicedAmount(changeOrder.getInvoicedAmount())
@@ -66,82 +133,9 @@ public class ChangeOrderService {
                 .build();
     }
 
-    @Transactional
-    public void delete(UUID id) {
-        ChangeOrder cor = changeOrderRepository.findByIdAndIsDeletedFalse(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Change Order not found with id: ", id.toString()));
-        if (cor.getStatus().equals(ChangeOrderStatus.PAID)) {
-            throw new IllegalArgumentException("Change Order is already paid");
-        }
-        Project project = projectRepository.findByIdAndIsDeletedFalse(cor.getProjectId())
-                .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", id.toString()));
-        project.setTotalAmount(project.getTotalAmount().subtract(cor.getAmount()));
-        cor.markDeleted();
-        changeOrderRepository.delete(cor);
+    private BigDecimal nz(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
-
-    @Transactional
-    public ChangeOrderResponse update(UUID id, UpdateChangeOrderRequest request){
-        ChangeOrder cor = changeOrderRepository.findByIdAndIsDeletedFalse(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Change Order not found with id: ", id.toString()));
-        if (cor.getStatus().equals(ChangeOrderStatus.ISSUED) || cor.getStatus().equals(ChangeOrderStatus.PAID)) {
-            throw new IllegalArgumentException("Change Order is already issued");
-        }
-        if (request.getAmount() != null) {
-
-            Project project = projectRepository.findByIdAndIsDeletedFalse(cor.getProjectId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", id.toString()));
-            project.setTotalAmount(project.getTotalAmount().subtract(cor.getAmount()).add(request.getAmount()));
-            projectRepository.save(project);
-            cor.setAmount(request.getAmount());
-        }
-        if (request.getDescription()!=null && !request.getDescription().isBlank()) {
-            cor.setMetaData(request.getDescription().trim().toLowerCase(Locale.ROOT));
-        }
-
-        // Draft to issue transition
-
-        if(request.getStatus()!=null) {
-            if (cor.getStatus() != ChangeOrderStatus.DRAFT || request.getStatus() != ChangeOrderStatus.ISSUED) {
-                throw new IllegalArgumentException("Only Draft Change Orders can be issued");
-            }
-            cor.setStatus(ChangeOrderStatus.ISSUED);
-            Project project = projectRepository.findByIdAndIsDeletedFalse(cor.getProjectId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", id.toString()));
-            project.setTotalAmount(project.getTotalAmount().add(request.getAmount() != null ? request.getAmount() : cor.getAmount()));
-            projectRepository.save(project);
-        }
-        changeOrderRepository.save(cor);
-        return ChangeOrderResponse.builder()
-                .id(cor.getId())
-                .code(cor.getCode())
-                .status(cor.getStatus())
-                .description(cor.getMetaData())
-                .amount(cor.getAmount())
-                .invoicedAmount(cor.getInvoicedAmount())
-                .receivedAmount(cor.getReceivedAmount())
-                .build();
-    }
-
-    public PageResponse<ChangeOrderResponse> getAllByProjectId(Pageable pageable,  UUID projectId) {
-            projectRepository.findByIdAndIsDeletedFalse(projectId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Project not found with id: ", projectId.toString()));
-            Page<ChangeOrder> page = changeOrderRepository.findAllByProjectIdAndIsDeletedFalse(projectId,  pageable);
-
-            return PageResponse.from(
-                    page.map(changeOrder -> ChangeOrderResponse.builder()
-                            .id(changeOrder.getId())
-                            .projectId((changeOrder.getProjectId()))
-                            .code(changeOrder.getCode())
-                            .status(changeOrder.getStatus())
-                            .description(changeOrder.getMetaData())
-                            .amount(changeOrder.getAmount())
-                            .invoicedAmount(changeOrder.getInvoicedAmount())
-                            .receivedAmount(changeOrder.getReceivedAmount())
-                            .build())
-            );
-    }
-
 
     private String generateCode(String projectCode, UUID projectId) {
 

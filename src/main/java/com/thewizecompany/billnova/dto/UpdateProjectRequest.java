@@ -1,5 +1,6 @@
 package com.thewizecompany.billnova.dto;
 
+import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -11,6 +12,7 @@ import java.util.UUID;
 public class UpdateProjectRequest {
     private String name;
     private String location;
+    @PositiveOrZero(message = "Contract amount cannot be negative")
     private BigDecimal contractAmount;
     private UUID clientContactId;
 }

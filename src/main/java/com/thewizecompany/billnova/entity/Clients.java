@@ -10,14 +10,7 @@ import lombok.*;
                         name = "idx_clients_email",
                         columnList = "email"
                 )
-       },
-       uniqueConstraints = {
-                @UniqueConstraint(
-                        name = "uq_clients_email",
-                        columnNames = "email"
-                )
        }
-
 )
 @Entity
 @Getter
@@ -33,8 +26,7 @@ public class Clients extends BaseEntity {
     private String name;
     @Column(
             name = "email",
-            nullable = false,
-            unique = true
+            nullable = false
     )
     private String email;
     @Column(

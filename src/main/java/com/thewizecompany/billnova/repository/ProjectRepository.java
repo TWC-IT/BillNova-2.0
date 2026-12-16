@@ -1,6 +1,5 @@
 package com.thewizecompany.billnova.repository;
 
-import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.thewizecompany.billnova.entity.Project;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -22,4 +21,8 @@ public interface ProjectRepository extends JpaRepository<Project, UUID> {
     Page<Project> findAllByClientIdAndIsDeletedFalse(Pageable pageable, UUID clientId);
 
     long countByStatusAndIsDeletedFalse(ProjectStatus status);
+
+    boolean existsByClientIdAndIsDeletedFalse(UUID clientId);
+
+    boolean existsByClientContactIdAndIsDeletedFalse(UUID clientContactId);
 }

@@ -1,5 +1,6 @@
 package com.thewizecompany.billnova.dto;
 
+import com.thewizecompany.billnova.enums.BillingStatus;
 import com.thewizecompany.billnova.enums.InvoiceStatus;
 import com.thewizecompany.billnova.enums.InvoiceType;
 import lombok.Builder;
@@ -18,6 +19,11 @@ public class InvoiceResponse {
     private final InvoiceStatus status;
     private final UUID projectId;
     private final InvoiceType invoiceType;
+    private final BillingStatus billingStatus;
+    private final BigDecimal amountPaid;
+    private final BigDecimal remainingAmount;
+    private final UUID clientId;
+    private final UUID changeOrderId;
     private final LocalDate invoiceDate;
     private String projectName;
     private  String clientName;

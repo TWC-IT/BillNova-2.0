@@ -15,6 +15,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
 
 @Slf4j
 @Service
@@ -28,17 +29,16 @@ public class CustomUserDetailService implements UserDetailsService {
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException{
 
         Users user = userRepository.findByUsernameAndIsDeletedFalse(
-                username.toLowerCase().trim()
+                username.toLowerCase(Locale.ROOT).trim()
         )
                 .orElseThrow(() -> {
                     log.debug("User not found with username: {}", username);
                     return new UsernameNotFoundException("Invalid Credentials");
                 });
 
-        if (user.isAccountLocked()){
-            log.warn("login attempt on locked account: {}", username);
-            throw new UsernameNotFoundException("Account is locked");
-        }
+        // Locked / disabled state is reported through the UserDetails flags below so that Spring's
+        // pre-authentication checks raise LockedException / DisabledException (HTTP 423 / 403) instead of
+        // the locked user being indistinguishable from a wrong password.
 
         return User.builder()
                 .username(user.getUsername())

@@ -58,7 +58,7 @@ public abstract class BaseEntity {
             name = "version",
             nullable = false
     )
-    private Long version = 0L;
+    private Long version;
 
     public void markDeleted() {
         this.isDeleted = true;

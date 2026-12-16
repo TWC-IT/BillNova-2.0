@@ -14,16 +14,16 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
-import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.security.authentication.*;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.util.HtmlUtils;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -38,7 +38,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AuthService {
 
-    private static final String BLACKLIST_PREFIX = "token:blacklist:";
     private static final Duration LOCK_DURATION = Duration.ofMinutes(30);
     private final AuthenticationManager authenticationManager;
     private final UserRepository userRepository;
@@ -46,8 +45,7 @@ public class AuthService {
     private final JwtUtil jwtUtil;
     private final AppProperties appProperties;
     private final PasswordEncoder passwordEncoder;
-    @Autowired
-    private JavaMailSender mailSender;
+    private final JavaMailSender mailSender;
 
 
 
@@ -68,7 +66,7 @@ public class AuthService {
             throw new LockedException("Account is temporarily locked due to multiple failed login attempts");
         } catch (DisabledException e) {
             log.warn("login attempt on deleted account: {} from IP: {}", username, ipAddress);
-            throw new DisabledException("Account is disable please contact Admin(itsupport@thewizecompany.com");
+            throw new DisabledException("Account is disabled, please contact Admin (itsupport@thewizecompany.com)");
         } catch (AuthenticationException e) {
             // BadCredentialsException, unknown user (Spring maps it to BadCredentials), anything else.
             log.warn("Failed login for: {} from IP: {}", username, ipAddress);
@@ -152,8 +150,6 @@ public class AuthService {
 
         String tokenHash = hashToken(refreshToken);
 
-        log.debug("Refresh lookup - token prefix: {}", tokenHash);
-
         RefreshToken storedToken = refreshTokenRepository.findByTokenHashAndIsRevokedFalseAndIsDeletedFalse(tokenHash)
                 .orElseThrow(() -> new BadCredentialsException("Invalid refresh token"));
 
@@ -199,6 +195,7 @@ public class AuthService {
                 .refreshToken(newRawRefreshToken)
                 .userId(user.getId())
                 .fullName(user.getFullName())
+                .username(user.getUsername())
                 .role(user.getRole())
                 .build();
     }
@@ -236,14 +233,15 @@ public class AuthService {
 
     public void forgotPassword(ForgotPasswordRequest request){
         String username = request.getUsername().trim().toLowerCase(Locale.ROOT);
-        Users user = userRepository.findByUsernameAndIsDeletedFalse(username)
-                .orElseThrow(() -> new ResourceNotFoundException("User", request.getUsername()));
+        Users user = userRepository.findByUsernameAndIsDeletedFalse(username).orElse(null);
 
-        if(!user.isActive()){
-            throw new DisabledException("Account has been deactivated");
+        // Same response whether or not the account exists, otherwise this endpoint can be used to probe usernames.
+        if (user == null || !user.isActive()) {
+            log.warn("Password reset requested for unknown or inactive user: {}", username);
+            return;
         }
 
-        String recoverToken = jwtUtil.generateForgotPasswordToken(user.getId());
+        String recoverToken = jwtUtil.generateForgotPasswordToken(user.getId(), passwordFingerprint(user));
 
 
         String resetUrl = appProperties.getPasswordResetUrl() + "?token=" + recoverToken;
@@ -419,7 +417,7 @@ public class AuthService {
  </table>
   </body>
   </html>
- \s""".formatted(user.getUsername(), user.getId(), Instant.now(), resetUrl);
+ \s""".formatted(HtmlUtils.htmlEscape(user.getUsername()), user.getId(), Instant.now(), HtmlUtils.htmlEscape(resetUrl));
 
         try{
             sendHtmlEmail(appProperties.getResetEmail(), subject, body);
@@ -435,24 +433,34 @@ public class AuthService {
             throw new BusinessException("Password Mismatch");
         }
         Claims claims;
+        UUID userId;
         try{
             claims = jwtUtil.validateForgotPasswordToken(request.getToken());
-        } catch (JwtException e){
+            userId = UUID.fromString(claims.getSubject());
+        } catch (JwtException | IllegalArgumentException e){
             throw new BusinessException("Invalid or expired password reset token");
         }
 
-        UUID userId = UUID.fromString(claims.getSubject());
-
         Users user = userRepository.findByIdAndIsDeletedFalse(userId)
-                .orElseThrow(()-> new ResourceNotFoundException("User not found", userId.toString()));
+                .orElseThrow(()-> new ResourceNotFoundException("User", userId.toString()));
 
         if(!user.isActive() || user.isDeleted()){
             throw new BusinessException("User is not active or deleted");
         }
 
+        // Single use: the token embeds a fingerprint of the password hash it was issued against.
+        if (!passwordFingerprint(user).equals(jwtUtil.extractPasswordFingerprint(claims))) {
+            throw new BusinessException("Invalid or expired password reset token");
+        }
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
-        userRepository.save(user);
+        // A reset also clears a lockout caused by failed attempts.
+        user.setFailedLoginAttempts(0);
+        user.setAccountLockedUntil(null);
+        userRepository.saveAndFlush(user);
+        // Every existing session of this user must die when the password is reset.
+        refreshTokenRepository.revokeAllForUser(user.getId());
+        log.info("Password reset completed for user: {}", user.getUsername());
     }
 
 
@@ -468,6 +476,10 @@ public class AuthService {
         }
     }
 
+    private String passwordFingerprint(Users user) {
+        return hashToken(user.getPasswordHash()).substring(0, 32);
+    }
+
     private void recordFailureSafely(String username) {
         try{
             recordFailure(username);
@@ -476,17 +488,21 @@ public class AuthService {
         }
     }
 
-    @Transactional
+    // Not @Transactional on purpose (private methods are never proxied): each repository.save() runs in its
+    // own transaction, so the counter survives even though login() then throws.
     private void recordSuccess(UUID userId) {
-        userRepository.findById(userId).ifPresent(Users::recordSuccessfulLogin);
+        userRepository.findById(userId).ifPresent(u -> {
+            u.recordSuccessfulLogin();
+            userRepository.save(u);
+        });
     }
 
-    @Transactional
     private void recordFailure(String username) {
         int maxAttempts = appProperties.getSecurity().getRateLimit().getMaxLoginAttempts();
         userRepository.findByUsernameAndIsDeletedFalse(username).ifPresent(users -> {
             users.recordFailedLogin(maxAttempts, LOCK_DURATION);
-            log.warn("Failed login attemp {}/{} for: {}", users.getFailedLoginAttempts(),
+            userRepository.save(users);
+            log.warn("Failed login attempt {}/{} for: {}", users.getFailedLoginAttempts(),
                     maxAttempts, username);
             if(users.isAccountLocked()){
                 log.warn("Account locked until {} for: {}", users.getAccountLockedUntil(), username);

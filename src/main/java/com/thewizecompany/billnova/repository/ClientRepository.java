@@ -1,7 +1,6 @@
 package com.thewizecompany.billnova.repository;
 
 import com.thewizecompany.billnova.entity.Clients;
-import jakarta.validation.constraints.Email;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,7 +11,9 @@ import java.util.UUID;
 
 @Repository
 public interface ClientRepository extends JpaRepository<Clients, UUID> {
-    boolean existsByEmail(@Email(message = "Email is required") String Email);
+    boolean existsByEmailIgnoreCaseAndIsDeletedFalse(String email);
+
+    boolean existsByEmailIgnoreCaseAndIsDeletedFalseAndIdNot(String email, UUID id);
 
     Optional<Clients> findByIdAndIsDeletedFalse(UUID clientId);
 

@@ -38,3 +38,13 @@ build/
 ### ENV ###
 *.env
 *.log
+
+### Runtime ###
+logs/
+.env
+
+
+0004-configurable-refresh-cookie-samesite.patch
+0005-json-error-for-pdf-endpoint.patch
+backend-refresh-cookie-and-errors.patch
+billnova-fixes.patch
