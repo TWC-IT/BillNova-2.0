@@ -2,11 +2,7 @@ package com.thewizecompany.billnova.service;
 
 import com.thewizecompany.billnova.dto.PaymentRequest;
 import com.thewizecompany.billnova.dto.PaymentResponse;
-import com.thewizecompany.billnova.entity.ChangeOrder;
-import com.thewizecompany.billnova.entity.Invoice;
-import com.thewizecompany.billnova.entity.Payment;
-import com.thewizecompany.billnova.entity.PaymentAllocation;
-import com.thewizecompany.billnova.entity.Project;
+import com.thewizecompany.billnova.entity.*;
 import com.thewizecompany.billnova.enums.ChangeOrderStatus;
 import com.thewizecompany.billnova.enums.InvoiceStatus;
 import com.thewizecompany.billnova.enums.SequenceType;
@@ -51,7 +47,7 @@ public class PaymentService {
 
         BigDecimal totalAllocated = BigDecimal.ZERO;
         for (PaymentRequest.Allocations allocation : request.getAllocations()) {
-            totalAllocated = totalAllocated.add(allocation.getAllocatedAmount());
+            totalAllocated = totalAllocated.add(allocation.getAllocatedAmount().setScale(2, RoundingMode.HALF_UP));
         }
         if (totalAllocated.compareTo(paymentAmount) > 0){
             throw new BusinessException("Total Allocated amount exceeds payment");
@@ -67,6 +63,7 @@ public class PaymentService {
                 .unallocatedAmount(paymentAmount.subtract(totalAllocated.setScale(2, RoundingMode.HALF_UP)))
                 .metaData(metaData)
                 .build();
+        Payment saved = paymentRepository.save(payment);
 
         for (PaymentRequest.Allocations allocation : request.getAllocations()){
             Invoice invoice = invoiceRepository.findByIdAndIsDeletedFalse(allocation.getInvoiceId())
@@ -87,22 +84,22 @@ public class PaymentService {
             PaymentAllocation paymentAllocation = PaymentAllocation.builder()
                     .allocatedAmount(allocated)
                     .invoice(invoice)
-                    .payment(payment)
+                    .payment(saved)
                     .build();
-            payment.addAllocation(paymentAllocation);
+            saved .addAllocation(paymentAllocation);
             invoice.getAllocations().add(paymentAllocation);
             invoice.updateStatus(allocated);
 
             applyReceived(invoice, allocated);
         }
 
-        Payment saved = paymentRepository.save(payment);
 
         return PaymentResponse.builder()
                 .id(saved.getId())
                 .paymentCode(saved.getCode())
                 .paymentDate(saved.getPaymentDate())
                 .amount(saved.getAmount())
+                .unallocatedAmount(saved.getUnallocatedAmount())
                 .metaData(saved.getMetaData())
                 .build();
     }
@@ -136,20 +133,21 @@ public class PaymentService {
                         .paymentCode(payment.getCode())
                         .paymentDate(payment.getPaymentDate())
                         .amount(payment.getAmount())
+                        .unallocatedAmount(payment.getUnallocatedAmount())
                         .metaData(payment.getMetaData())
                         .invoiceDetails(payment.getAllocations().stream().map(
                                 allocation -> {
                                     Invoice invoice = allocation.getInvoice();
 
                                     String clientName = clientRepository.findByIdAndIsDeletedFalse(invoice.getClientId())
-                                            .map(client -> client.getName())
+                                            .map(Clients::getName)
                                             .orElse("Unknown Client");
 
                                     String projectName = invoice.getProjectId() == null
                                             ? "No Project"
                                             :projectRepository
                                             .findByIdAndIsDeletedFalse(invoice.getProjectId())
-                                            .map(project -> project.getName())
+                                            .map(Project::getName)
                                             .orElse("Unknown Project");
 
                                     return PaymentResponse.InvoicePaymentDetails.builder()

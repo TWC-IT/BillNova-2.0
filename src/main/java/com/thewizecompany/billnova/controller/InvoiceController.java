@@ -12,7 +12,11 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
 import com.thewizecompany.billnova.util.PageableFactory;
+
+import java.time.LocalDate;
 import java.util.Set;
+
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -115,8 +119,10 @@ public class InvoiceController {
             @RequestParam(required = false) UUID templateId
     ){
         byte[] pdf = pdfGenerationService.generateInvoicePdf(id, templateId);
+        // Name the download after the invoice number (INV-2026-012.pdf), not its database UUID.
+        String number = invoiceService.getById(id).getInvoiceNumber();
 
-        return buildPdfResponse(pdf, "INV-" + id + ".pdf");
+        return buildPdfResponse(pdf, (number != null && !number.isBlank() ? number : "INV-" + id) + ".pdf");
     }
 
     private ResponseEntity<byte[]> buildPdfResponse(byte[] pdf, String fileName) {
@@ -131,6 +137,25 @@ public class InvoiceController {
 
         return ResponseEntity.ok().headers(headers).body(pdf);
     }
+    // -----Export Csv ---------------------------------------------------------------------------------
+    @GetMapping(value = "/export", produces = "text/csv")
+    public ResponseEntity<byte[]> exportCsv(
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) UUID clientId,
+            @RequestParam(required = false) UUID projectId,
+            @RequestParam(required = false)@org.springframework.format.annotation.DateTimeFormat
+                    (iso = DateTimeFormat.ISO.DATE)LocalDate start,
+            @RequestParam(required = false)@org.springframework.format.annotation.DateTimeFormat
+                    (iso = DateTimeFormat.ISO.DATE) LocalDate end
+            ){
+        byte[] csv = invoiceService.exportCsv(search, status, clientId, projectId, start, end);
 
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType("text/csv; charset=UTF-8"));
+        headers.setContentDisposition(ContentDisposition.attachment().filename("BillNova-invoices.csv").build());
+
+        return ResponseEntity.ok().headers(headers).contentLength(csv.length).body(csv);
+    }
 
 }

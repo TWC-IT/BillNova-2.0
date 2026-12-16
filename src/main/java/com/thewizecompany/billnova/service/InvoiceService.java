@@ -25,12 +25,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Year;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.UUID;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -116,13 +116,19 @@ public class InvoiceService {
 
         Invoice saved = invoiceRepository.save(invoice);
         syncChangeOrderInvoiced(saved);
+        refreshBillingStatus(saved);
 
-        return toResponse(saved);
+        return toResponse(saved, null, null);
     }
 
     @Transactional(readOnly = true)
     public InvoiceResponse getById(UUID invoiceId){
-        return toResponse(findInvoice(invoiceId));
+        Invoice invoice = findInvoice(invoiceId);
+        String projectName = projectRepository.findByIdAndIsDeletedFalse(invoice.getProjectId())
+                .map(Project::getName).orElse(null);
+        String clientName = clientRepository.findByIdAndIsDeletedFalse(invoice.getClientId())
+                .map(Clients::getName).orElse(null);
+        return toResponse(invoice, projectName, clientName);
     }
 
     @Transactional(readOnly = true)
@@ -130,7 +136,7 @@ public class InvoiceService {
             String search, String status, UUID clientId, UUID projectId, Pageable pageable
     ){
         Page<Invoice> page = invoiceRepository.getAll(
-                blankToNull(search),
+                escapeLike(blankToNull(search)),
                 blankToNull(status),
                 clientId != null ? clientId.toString() : null,
                 projectId != null ? projectId.toString() : null,
@@ -149,20 +155,10 @@ public class InvoiceService {
                 .collect(Collectors.toMap(Clients::getId, Clients::getName));
 
         return PageResponse.from(
-                page.map(invoice -> {
-                    InvoiceResponse base = toResponse(invoice);
-                    return InvoiceResponse.builder()
-                            .id(base.getId())
-                            .invoiceDate(base.getInvoiceDate())
-                            .invoiceNumber(base.getInvoiceNumber())
-                            .amount(base.getAmount())
-                            .invoiceType(base.getInvoiceType())
-                            .status(base.getStatus())
-                            .projectId(base.getProjectId())
-                            .projectName(projectNames.getOrDefault(invoice.getProjectId(), "Unnamed Project"))
-                            .clientName(clientNames.getOrDefault(invoice.getClientId(), "-"))
-                            .build();
-                })
+                page.map(invoice -> toResponse(
+                        invoice,
+                        projectNames.getOrDefault(invoice.getProjectId(), "Unnamed Project"),
+                        clientNames.getOrDefault(invoice.getClientId(), "-")))
         );
     }
 
@@ -234,11 +230,12 @@ public class InvoiceService {
 
         Invoice saved = invoiceRepository.save(invoice);
         syncChangeOrderInvoiced(saved);
+        refreshBillingStatus(saved);
 
         log.info("Invoice {} updated with status {}",
                 saved.getCode(), saved.getStatus());
 
-        return toResponse(saved);
+        return toResponse(saved, null, null);
     }
 
     @Transactional
@@ -252,9 +249,15 @@ public class InvoiceService {
             throw new BusinessException("Invoice has payments, try marking as lost.");
         }
 
+        // A LOST invoice may still carry payments; deleting it would orphan them and skew every received total.
+        if (invoice.getAllocations().stream().anyMatch(allocation -> !allocation.isDeleted())) {
+            throw new BusinessException("Invoice has payments recorded. Reverse the payments first or keep it as lost.");
+        }
+
         invoice.markDeleted();
         Invoice saved = invoiceRepository.save(invoice);
         syncChangeOrderInvoiced(saved);
+        refreshBillingStatus(saved);
     }
 
     @Transactional
@@ -270,8 +273,9 @@ public class InvoiceService {
         invoice.setStatus(InvoiceStatus.LOST);
         Invoice saved = invoiceRepository.save(invoice);
         syncChangeOrderInvoiced(saved);
+        refreshBillingStatus(saved);
         log.info("Invoice {} marked lost", saved.getCode());
-        return toResponse(saved);
+        return toResponse(saved, null, null);
     }
 
     // Helpers -----------------------------------------------------------------------------------------------
@@ -298,16 +302,59 @@ public class InvoiceService {
         });
     }
 
-    private InvoiceResponse toResponse(Invoice invoice) {
+    private InvoiceResponse toResponse(Invoice invoice, String projectName, String clientName) {
         return InvoiceResponse.builder()
                 .id(invoice.getId())
                 .invoiceDate(invoice.getInvoiceDate())
                 .invoiceNumber(invoice.getCode())
                 .amount(invoice.getAmount())
+                .amountPaid(invoice.getAmountPaid())
+                .remainingAmount(invoice.getRemainingAmount())
+                .billingStatus(invoice.getBillingStatus())
                 .invoiceType(invoice.getInvoiceType())
                 .status(invoice.getStatus())
                 .projectId(invoice.getProjectId())
+                .clientId(invoice.getClientId())
+                .changeOrderId(invoice.getCorId())
+                .projectName(projectName)
+                .clientName(clientName)
                 .build();
+    }
+
+    /**
+     * billingStatus used to be written once at creation and never revisited, so deleting or losing a sibling invoice left
+     * a stale FULL_AND_FINAL behind. It is recalculated for the whole billing target after every change:
+     * the latest live invoice is FULL_AND_FINAL only when the live invoices add up to the target.
+     */
+    private void refreshBillingStatus(Invoice anchor) {
+        BigDecimal target;
+        try {
+            target = resolveTargetAmount(anchor);
+        } catch (ResourceNotFoundException e) {
+            return;
+        }
+        List<Invoice> group = invoiceRepository.findByProjectIdAndIsDeletedFalse(anchor.getProjectId()).stream()
+                .filter(i -> i.getInvoiceType() == anchor.getInvoiceType())
+                .filter(i -> i.getStatus() != InvoiceStatus.LOST)
+                .filter(i -> anchor.getInvoiceType() == InvoiceType.BASE_CONTRACT
+                        || Objects.equals(i.getCorId(), anchor.getCorId()))
+                .sorted(Comparator.comparing(Invoice::getCreatedAt, Comparator.nullsFirst(Comparator.<Instant>naturalOrder())))
+                .toList();
+        BigDecimal total = group.stream().map(Invoice::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        boolean complete = !group.isEmpty() && total.compareTo(target) == 0;
+        for (int i = 0; i < group.size(); i++) {
+            Invoice invoice = group.get(i);
+            BillingStatus wanted = complete && i == group.size() - 1 ? BillingStatus.FULL_AND_FINAL : BillingStatus.PARTIAL;
+            if (invoice.getBillingStatus() != wanted) {
+                invoice.setBillingStatus(wanted);
+                invoiceRepository.save(invoice);
+            }
+        }
+    }
+
+    /** '%' and '_' typed by the user are literals, not wildcards (Postgres LIKE escapes with a backslash by default). */
+    private String escapeLike(String value) {
+        return value == null ? null : value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private String blankToNull(String value) {
@@ -364,5 +411,61 @@ public class InvoiceService {
                 SequenceType.INVOICE, year
         );
         return String.format("INV-%d-%03d", year, sequence);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportCsv(
+            String search,
+            String status,
+            UUID clientId,
+            UUID projectId,
+            LocalDate start,
+            LocalDate end
+    ){
+        List<Invoice> invoices = invoiceRepository.getAllForExport(
+                search,
+                status,
+                clientId !=null ? clientId.toString() : null,
+                projectId !=null ? projectId.toString() : null,
+                start,
+                end
+        );
+        StringBuilder csv = new StringBuilder("\uFEFF");
+
+        csv.append("Invoice Number , Client Name , Project Name,")
+                .append("Invoice Date, Invoice Type, Invoice Amount, ")
+                .append("Amount Paid, Balance Due, Invoice Status\r\n ");
+
+        for (Invoice invoice : invoices) {
+
+            String  clientName = clientRepository.findByIdAndIsDeletedFalse(invoice.getClientId()).map(Clients::getName)
+                    .orElse("-");
+            String  projectName = projectRepository.findByIdAndIsDeletedFalse(invoice.getProjectId()).map(Project::getName)
+                    .orElse("Unnamed Project");
+
+            csv.append(csvEscape(invoice.getCode())).append(",")
+                    .append(csvEscape(clientName)).append(",")
+                    .append(csvEscape(projectName)).append(",")
+                    .append(csvEscape(String.valueOf(invoice.getInvoiceDate()))).append(",")
+                    .append(csvEscape(String.valueOf(invoice.getInvoiceType()))).append(",")
+                    .append(invoice.getAmount().toPlainString()).append(",")
+                    .append(invoice.getAmountPaid().toPlainString()).append(",")
+                    .append(invoice.getRemainingAmount().toPlainString()).append(",")
+                    .append(csvEscape(String.valueOf(invoice.getStatus())))
+                    .append("\r\n");
+        }
+        return csv.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private String csvEscape(String value){
+        if(value == null){
+            return "";
+        }
+        // Protected spreadsheet users fron csv formula injuction
+
+        if(value.matches("^[\\s]*[=+@].*")|| value.matches("^[\\s]*-.*")){
+            value = "'"+value;
+        }
+        return "\""+value.replace("\"","\"\"")+"\"";
     }
 }

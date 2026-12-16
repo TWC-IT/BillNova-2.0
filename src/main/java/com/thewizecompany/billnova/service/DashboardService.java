@@ -17,6 +17,8 @@ import org.springframework.data.domain.PageRequest;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Comparator;
+import java.time.LocalDate;
 
 @Service
 @RequiredArgsConstructor
@@ -90,7 +92,10 @@ public class DashboardService {
                                     .amount(allocation.getAllocatedAmount())
                                     .build();
                         }))
-                .sorted()
+                .sorted(Comparator
+                        .comparing(RecentPaymentResponse::getPaymentDate, Comparator.nullsLast(Comparator.<LocalDate>reverseOrder()))
+                        .thenComparing(RecentPaymentResponse::getPaymentReference, Comparator.nullsLast(Comparator.<String>reverseOrder())))
+                .limit(Math.clamp(size, 1, 50))
                 .toList();
     }
 }

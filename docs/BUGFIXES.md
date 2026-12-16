@@ -62,3 +62,21 @@
 * Refresh cookie is `SameSite=Lax`: if the frontend ever lives on a different site than the API, the cookie will not be sent.
 * `DashboardService.getDashboard` loads all payments/projects into memory; use aggregate queries when data grows.
 * No endpoint moves a project DRAFT -> ONGOING -> COMPLETED.
+
+## Payments & invoicing: second pass (patch 0006)
+42. Invoice list paged unstably (`ORDER BY invoice_date` only): rows with the same date could repeat or vanish between pages. Now `invoice_date DESC, created_at DESC, id DESC`.
+43. `%` / `_` typed in the invoice search matched everything; now literal.
+44. A LOST invoice that still carried payments could be deleted, orphaning the payments. Deleting any invoice with live (non-reversed) allocations is now blocked.
+45. `billingStatus` was written once at creation: after a sibling invoice was lost/deleted the remaining one stayed FULL_AND_FINAL. Recomputed for the whole billing target after create/update/delete/lost.
+46. Single-invoice response had no paid/remaining amount, billing status, client or project name. Added (`amountPaid`, `remainingAmount`, `billingStatus`, `clientId`, `changeOrderId`, names).
+47. Payment allocations were totalled unrounded (10.004 + 10.004 > 20.00) but stored rounded; now compared rounded.
+48. `PaymentResponse` now returns `unallocatedAmount`; `metaData` limited to 255 chars (DB column) with a 400 instead of a database error.
+49. PDF download is named after the invoice number (`INV-2026-012.pdf`) instead of its UUID.
+50. Error responses are always `application/json`, so a failed `Accept: application/pdf` request returns the real 422 message instead of HTTP 500 (patch 0005).
+
+### Known gaps, not changed (need a product decision)
+* No idempotency on `POST /payments`: a double-click can record a partial payment twice.
+* A payment's unallocated remainder can never be allocated later; there is no "payments of an invoice" endpoint.
+* `paymentDate` can be in the future or before the invoice date.
+* Dashboard "invoiced" excludes LOST invoices, project "invoicedAmount" includes them (reported separately as `totalLostAmount`).
+* Invoice numbers use the year of today, not of `invoiceDate`.

@@ -115,6 +115,19 @@ class PaymentServiceTest {
     }
 
     @Test
+    void responseReportsTheUnallocatedAmount() {
+        PaymentResponse response = service.recordPayment(request("500.00", null, alloc(invoice, "300.00")));
+        assertThat(response.getUnallocatedAmount()).isEqualByComparingTo("200.00");
+    }
+
+    @Test
+    void allocationsAreComparedAfterRoundingToTwoDecimals() {
+        // Regression: 10.004 + 10.004 = 20.008 > 20.00 rejected a payment whose stored figures add up exactly.
+        service.recordPayment(request("20.00", null, alloc(invoice, "10.004"), alloc(invoice, "10.004")));
+        assertThat(invoice.getAmountPaid()).isEqualByComparingTo("20.00");
+    }
+
+    @Test
     void fullPaymentMarksInvoicePaid() {
         service.recordPayment(request("1000.00", null, alloc(invoice, "1000.00")));
         assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.PAID);

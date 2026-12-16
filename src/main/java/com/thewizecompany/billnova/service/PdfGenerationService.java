@@ -205,6 +205,7 @@ public class PdfGenerationService {
         ctx.setVariable("invoicePercentage", invoicePercentage);
         ctx.setVariable("remainingToInvoice", remainingToInvoice);
         ctx.setVariable("totalBilledToDate", previousTotal.add(invoice.getAmount()));
+        ctx.setVariable("Due Amount ",project.getTotalAmount().subtract(project.getAmountReceived()));
 
         // Payments (reversed payments are soft-deleted and must not show up) --------------------------
         var payments = invoice.getAllocations().stream()
@@ -227,18 +228,20 @@ public class PdfGenerationService {
 
     private String loadLogoAsBase64() {
         try {
+            // Verify if your file is in "static/LOGO_01.png" or "static/images/LOGO_01.png"
             ClassPathResource resource = new ClassPathResource("static/LOGO_01.png");
             if (!resource.exists()) {
-                log.error("Company logo not found");
+                log.error("Company logo not found at {}", resource.getPath());
                 return "";
             }
             byte[] imageBytes = resource.getInputStream().readAllBytes();
-            return Base64.getEncoder().encodeToString(imageBytes);
+            return "data:image/png;base64," + Base64.getEncoder().encodeToString(imageBytes);
         } catch (IOException e) {
             log.error("Failed to load company logo", e);
             return "";
         }
     }
+
 
     private byte[] renderToPdf(String templateContent, Context context) {
         try {

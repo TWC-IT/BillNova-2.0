@@ -120,11 +120,12 @@ class InvoiceControllerTest {
     void pdfIsServedAsAnAttachment() throws Exception {
         byte[] pdf = "%PDF-1.7 fake".getBytes(StandardCharsets.ISO_8859_1);
         when(pdfService.generateInvoicePdf(id, null)).thenReturn(pdf);
+        when(invoiceService.getById(id)).thenReturn(response());
 
         mvc.perform(get("/api/v2/invoices/{id}/pdf", id))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", containsString("application/pdf")))
-                .andExpect(header().string("Content-Disposition", containsString(".pdf")))
+                .andExpect(header().string("Content-Disposition", containsString("INV-2026-001.pdf")))
                 .andExpect(content().bytes(pdf));
     }
 
@@ -132,6 +133,7 @@ class InvoiceControllerTest {
     void pdfPassesTheTemplateId() throws Exception {
         UUID templateId = UUID.randomUUID();
         when(pdfService.generateInvoicePdf(id, templateId)).thenReturn(new byte[]{1});
+        when(invoiceService.getById(id)).thenReturn(response());
         mvc.perform(get("/api/v2/invoices/{id}/pdf", id).param("templateId", templateId.toString()))
                 .andExpect(status().isOk());
     }

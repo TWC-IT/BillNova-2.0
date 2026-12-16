@@ -69,6 +69,16 @@ class PaymentControllerTest {
     }
 
     @Test
+    void overlongReferenceIs400NotADatabaseError() throws Exception {
+        // Regression: metaData is VARCHAR(255); a longer note failed at the database with a 500.
+        mvc.perform(post("/api/v2/payments").contentType(APPLICATION_JSON)
+                        .content("{\"amount\":100,\"paymentDate\":\"2026-02-01\",\"metaData\":\"" + "x".repeat(300)
+                                + "\",\"allocations\":[{\"invoiceId\":\"" + UUID.randomUUID() + "\",\"allocatedAmount\":50}]}"))
+                .andExpect(status().isBadRequest());
+        verify(service, never()).recordPayment(any());
+    }
+
+    @Test
     void businessRuleViolationIs422() throws Exception {
         when(service.recordPayment(any())).thenThrow(new BusinessException("Allocation exceeds remaining balance"));
         mvc.perform(post("/api/v2/payments").contentType(APPLICATION_JSON).content(body("100")))

@@ -6,6 +6,7 @@ import com.thewizecompany.billnova.dto.UpdateInvoiceRequest;
 import com.thewizecompany.billnova.entity.ChangeOrder;
 import com.thewizecompany.billnova.entity.Clients;
 import com.thewizecompany.billnova.entity.Invoice;
+import com.thewizecompany.billnova.entity.PaymentAllocation;
 import com.thewizecompany.billnova.entity.Project;
 import com.thewizecompany.billnova.enums.BillingStatus;
 import com.thewizecompany.billnova.enums.ChangeOrderStatus;
@@ -366,12 +367,75 @@ class InvoiceServiceTest {
         assertThat(cor.getInvoicedAmount()).isEqualByComparingTo("0");
     }
 
+    @Test
+    void anInvoiceWithLivePaymentsCannotBeDeletedEvenWhenLost() {
+        // Regression: a LOST invoice carrying payments could be deleted, orphaning those payments.
+        Invoice inv = existing("100", InvoiceStatus.LOST, InvoiceType.BASE_CONTRACT, null);
+        PaymentAllocation allocation = TestData.withId(PaymentAllocation.builder()
+                .allocatedAmount(new BigDecimal("40")).invoice(inv).build());
+        inv.getAllocations().add(allocation);
+
+        assertThatThrownBy(() -> service.delete(inv.getId()))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("payments");
+        assertThat(inv.isDeleted()).isFalse();
+
+        allocation.markDeleted();      // the payment was reversed
+        service.delete(inv.getId());
+        assertThat(inv.isDeleted()).isTrue();
+    }
+
+    @Test
+    void billingStatusIsRecalculatedWhenASiblingInvoiceIsLost() {
+        // Regression: FULL_AND_FINAL was written once and stayed after the other invoice was lost.
+        service.create(base("400.00", null));
+        service.create(base("600.00", null));
+        Invoice first = db.get(0);
+        Invoice second = db.get(1);
+        when(invoiceRepository.findByIdAndIsDeletedFalse(first.getId())).thenReturn(Optional.of(first));
+        assertThat(first.getBillingStatus()).isEqualTo(BillingStatus.PARTIAL);
+        assertThat(second.getBillingStatus()).isEqualTo(BillingStatus.FULL_AND_FINAL);
+
+        service.markLost(first.getId());
+
+        assertThat(second.getBillingStatus()).isEqualTo(BillingStatus.PARTIAL);
+    }
+
     // ------------------------------------------------------------------ reads
 
     @Test
     void getByIdMapsInvoice() {
         Invoice inv = existing("100", InvoiceStatus.ISSUED, InvoiceType.BASE_CONTRACT, null);
         assertThat(service.getById(inv.getId()).getInvoiceNumber()).isEqualTo("INV-2026-001");
+    }
+
+    @Test
+    void getByIdIncludesPaymentFiguresAndNames() {
+        // Regression: the single-invoice response had no paid / remaining amounts and no project or client name.
+        Invoice inv = existing("100.00", InvoiceStatus.PARTIALLY_PAID, InvoiceType.BASE_CONTRACT, null);
+        inv.setAmountPaid(new BigDecimal("40.00"));
+        when(clientRepository.findByIdAndIsDeletedFalse(client.getId())).thenReturn(Optional.of(client));
+
+        InvoiceResponse response = service.getById(inv.getId());
+
+        assertThat(response.getAmountPaid()).isEqualByComparingTo("40.00");
+        assertThat(response.getRemainingAmount()).isEqualByComparingTo("60.00");
+        assertThat(response.getBillingStatus()).isEqualTo(BillingStatus.PARTIAL);
+        assertThat(response.getProjectName()).isEqualTo("Tower A");
+        assertThat(response.getClientName()).isEqualTo("Acme");
+        assertThat(response.getClientId()).isEqualTo(client.getId());
+    }
+
+    @Test
+    void searchTextIsTreatedLiterally() {
+        // Regression: "%" or "_" typed in the search box matched every invoice.
+        when(invoiceRepository.getAll(any(), any(), any(), any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(), PageRequest.of(0, 20), 0));
+
+        service.getAll("50%_off", null, null, null, PageRequest.of(0, 20));
+
+        ArgumentCaptor<String> search = ArgumentCaptor.forClass(String.class);
+        verify(invoiceRepository).getAll(search.capture(), any(), any(), any(), any(Pageable.class));
+        assertThat(search.getValue()).isEqualTo("50\\%\\_off");
     }
 
     @Test

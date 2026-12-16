@@ -16,6 +16,7 @@ public class PaymentResponse {
     private final BigDecimal amount;
     private final LocalDate paymentDate;
     private final String metaData;
+    private final BigDecimal unallocatedAmount;   // add this line
 
     private  final List<InvoicePaymentDetails> invoiceDetails;
 
