@@ -143,7 +143,7 @@ app:
       # Failed logins before the account is locked for 30 minutes
       max-login-attempts: ${MAX_LOGIN_ATTEMPTS:5}
   # Admin mailbox that receives password-reset requests
-  reset-email: ${APP_RESET_EMAIL:gaurshaurya60@gmail.com}
+  reset-email: ${APP_RESET_EMAIL:itsupport@thewizecompany.com}
   # Frontend page that handles ?token=...
   password-reset-url: ${APP_PASSWORD_RESET_URL:http://localhost:5173}
   company:

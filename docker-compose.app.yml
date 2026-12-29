@@ -1,0 +1,52 @@
+# Runs BillNova API + PostgreSQL together.
+#   cp env.example .env   (fill in the values, see notes below)
+#   docker compose -f docker-compose.app.yml up -d --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: billnova-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - billnova_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  billnova:
+    build: .
+    image: billnova:2.0
+    container_name: billnova-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      PROD_DB_HOST: postgres
+      PROD_DB_PORT: 5432
+      PROD_DB_NAME: ${DB_NAME}
+      PROD_DB_USERNAME: ${DB_USERNAME}
+      PROD_DB_PASSWORD: ${DB_PASSWORD}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
+      PASSWORD_RESET_EMAIL: ${PASSWORD_RESET_EMAIL}
+      EMAIL_PASSWORD: ${EMAIL_PASSWORD}
+      COOKIE_SAME_SITE: ${COOKIE_SAME_SITE:-Lax}
+      APP_PASSWORD_RESET_URL: ${APP_PASSWORD_RESET_URL:-http://localhost:5173}
+      COMPANY_GST: ${COMPANY_GST:-}
+      COMPANY_PHONE: ${COMPANY_PHONE:-}
+    volumes:
+      - billnova_logs:/app/logs
+
+volumes:
+  billnova_postgres_data:
+  billnova_logs:
